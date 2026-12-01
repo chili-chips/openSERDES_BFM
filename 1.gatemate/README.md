@@ -201,7 +201,7 @@ Where the datasheet says nothing, the model picks a behaviour at its ports, to c
 - **Comma alignment** locks after 16 aligned commas. Once locked, a comma in another lane is not corrected, while a comma off the symbol boundary still realigns. `RX_BYTE_REALIGN_O` is a pulse.
 - **16 and 32-bit TX:** the line takes the quarters (halves) of `TX_DATA_I` in turn.
 - **Running disparity** starts at RD+.
-- **Register file:** `REGFILE_RDY_O` after 3 clocks (no register), 5 (a config register) or 16 (PLL status); a write that comes while the file is busy is lost.
+- **Register file:** `REGFILE_RDY_O` after 3 clocks (no register), 5 (a config register) or 16 (PLL status); a write that comes while the file is busy is lost. The vendor model and the chip take longer for some status registers (DS1001 2.5.7: up to about 32 clocks; the vendor model: 37 for `0x07` and `0x0C`, 11 for `0x5A`), so wait for `REGFILE_RDY_O`, never a fixed count. DS1001 2.5.7's access rules give a `$warning`: a request (`EN`, `WE`, `ADDR`, for a write `DI` and `MASK`) held under 4 clocks, a request under 16 clocks after the last. The BFM takes the request at the rise of `REGFILE_EN_I` all the same, as the vendor model. It does not model that fabric access is off after an SPI configuration until `CC_CFG_CTRL` turns it on (DS1001 2.5.7).
 - **Resets:** each reset input reruns its stage and the later ones; done comes 12 to 28 clocks after.
 - **TX buffer:** `TX_BUF_ERR_O` is sticky until `TX_PCS_RESET_I`; with `TX_CLK_I` stopped, zero symbols go out and no error is flagged.
 - **PLL:** `PLL_CONFIG_SEL` = 0 ignores `PLL_CFG1`; `PLL_REF_BYPASS` puts the reference on `PLL_CLK_O`. With the PLL on, a write drops any change to `PLL_CFG0[9:1]` or `PLL_CFG1`, and the model gives a `$warning`: set them with bit 0 = 0, then turn the PLL on. Our own IC Link bring-up fell into this one.
@@ -285,10 +285,13 @@ nextpnr gives a parameter Yosys did not write its own default: a direct `CC_SERD
 
 **Notes**
 
-- DS1001 contradicts itself on 7 ADPLL defaults: Tables 2.18 and 2.19 give `PLL_CP` 12, `PLL_AO` 10, `PLL_SAR_LIMIT` 0, `PLL_SET_OP_LOCK` 1, `PLL_REF_RTERM` 0, `PLL_CONFIG_SEL` 1, `PLL_BISC_MODE` 0; its register map (Table 2.59) and `CC_SERDES` give 80, 0, 2, 0, 1, 0, 4.
+- DS1001 contradicts itself on 7 ADPLL defaults: Tables 2.18 and 2.19 give `PLL_CP` 12, `PLL_AO` 10, `PLL_SAR_LIMIT` 0, `PLL_SET_OP_LOCK` 1, `PLL_REF_RTERM` 0, `PLL_CONFIG_SEL` 1, `PLL_BISC_MODE` 0; its register map (Table 2.61) and `CC_SERDES` give 80, 0, 2, 0, 1, 0, 4.
+- `RX_EN_EQA_EXT_VALUE` (DS1001 November 2026): Table 2.44 makes bits 0 and 1 reserved, bit 2 override `RX_TAPW` and `RX_TH_MON1`, bit 3 `RX_AFE_OFFSET` and `RX_TH_MON2`; its register map (Table 2.61, `0x05`, `0x06`) and the vendor model keep four separate overrides: bit 0 `RX_TH_MON1`, 1 `RX_TH_MON2`, 2 `RX_TAPW`, 3 `RX_AFE_OFFSET`. The BFM keeps the vendor model's four parameters; `RX_TH_MON1_OVR` or `RX_TH_MON2_OVR` = 1 stops the simulation (`param_check`), as the chip ignores them.
+- `REGFILE_RDY_O`: DS1001 2.5.7 calls it high for one clock when an access completes (the vendor model and the BFM), and also high while the file is idle.
+- DS1001 2.5.7 counts `0x0D` among the slow status registers; the vendor model answers it in 5 clocks.
 - DS1001 names some ports differently from `CC_SERDES`: `CLK_CORE_O`, `CLK_CORE_TX_I`, `CLK_CORE_RX_I`, `CLK_REG_I` (for `PLL_CLK_O`, `TX_CLK_I`, `RX_CLK_I`, `REGFILE_CLK_I`), `RX_PRBS_CNT_RESET_N_I`, and `RESET_CORE_TX_N_I`, a vendor-model port with no `CC_SERDES` pin.
 - PRBS codes 011 and 100: reserved in DS1001; the vendor model and the BFM give PRBS-23 and PRBS-31 there, TX and RX.
-- `RX_ALIGN_COMMA_WORD`: DS1001 (September 2026) Table 2.51 gives it a width of 10 and a default of `0x3FF`; the vendor model and the BFM take 2 bits, default 0 (`ALIGN_COMMA_WORD`).
+- `RX_ALIGN_COMMA_WORD`: DS1001 (November 2026) Table 2.51 gives it a width of 10 and a default of `0x3FF`; the vendor model and the BFM take 2 bits, default 0 (`ALIGN_COMMA_WORD`).
 - The serial pins and the reference clock (`SER_TX_*`, `SER_RX_*`, `SER_CLK*`) are no ports of `CC_SERDES`: the chip's SerDes uses its own dedicated pads, so a design cannot name them as top-level ports. The wrapper's serial pins exist for simulation only.
 - RX clock correction: DS1001 does not describe its depth, matching and insert/remove behaviour; what the model does is in [RX buffer and clock correction](#rx-buffer-and-clock-correction).
 

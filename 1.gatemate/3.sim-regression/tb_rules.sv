@@ -261,17 +261,35 @@ module tb_rules #(
     repeat (2) @(posedge clk_reg);
   endtask
 
-  int lat;
+  int lat, lat_rdy;
   logic [15:0] rv;
 
+  // DS1001 2.5.7: the request held 4 clocks, then released; REGFILE_RDY_O
+  // may come while it is held. 16 clocks to the next request.
   task rf_wait_rdy();
+    bit got;
+    got = 1'b0;
     lat = 1;
-    while (!rdy && lat < 400) begin
+    forever begin
+      if (!got && rdy) begin
+        got     = 1'b1;
+        rv      = do_;
+        lat_rdy = lat;
+      end
+      if (lat == 4) begin
+        en <= 1'b0;
+        we <= 1'b0;
+      end
+      if ((got && lat >= 4) || lat >= 400) begin
+        break;
+      end
       @(posedge clk_reg);
       lat++;
     end
-    rv = do_;
-    repeat (2) @(posedge clk_reg);
+    if (got) begin
+      lat = lat_rdy;
+    end
+    repeat (16) @(posedge clk_reg);
   endtask
 
   task rd(logic [7:0] a);
@@ -280,7 +298,6 @@ module tb_rules #(
     en   <= 1'b1;
     we   <= 1'b0;
     @(posedge clk_reg);
-    en <= 1'b0;
     rf_wait_rdy();
   endtask
 
@@ -292,8 +309,6 @@ module tb_rules #(
     en   <= 1'b1;
     we   <= 1'b1;
     @(posedge clk_reg);
-    en <= 1'b0;
-    we <= 1'b0;
     rf_wait_rdy();
   endtask
 
@@ -454,7 +469,8 @@ module tb_rules #(
     rule("REGFILE_RDY_O, no register: 3 clocks", lat == 3, $sformatf("%0d", lat));
     wr(8'h51, CFG1, 16'hFFFF);
     rule("REGFILE_DO_O on a write: the register", rv == CFG1, $sformatf("0x%04h", rv));
-    // busy: a second rise 2 clocks after the first is lost
+    // busy: a second rise 2 clocks after the first is lost. Both requests
+    // break DS1001 2.5.7 on purpose (held 1 clock, 2 apart): $warnings
     @(posedge clk_reg);
     addr <= 8'h50;
     en   <= 1'b1;

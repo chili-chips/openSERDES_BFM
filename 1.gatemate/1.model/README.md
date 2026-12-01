@@ -97,7 +97,7 @@ The GateMate SerDes by function. DS1001, the GateMate datasheet (section 2.5), d
 | 🟪 `clk_reg_i` | in | `REGFILE_CLK_I` | register-file clock |
 | 🟪 `regfile_en_i`, `regfile_we_i` | in | `REGFILE_EN_I`, `REGFILE_WE_I` | access; write |
 | 🟪 `regfile_addr_i[7:0]`, `regfile_di_i[15:0]`, `regfile_mask_i[15:0]` | in | `REGFILE_ADDR_I`, `REGFILE_DI_I`, `REGFILE_MASK_I` | address, write data, write mask (1 writes the bit) |
-| 🟪 `regfile_do_o[15:0]`, `regfile_rdy_o` | out | `REGFILE_DO_O`, `REGFILE_RDY_O` | read data; ready. At least 16 clocks between accesses; JTAG wins a collision |
+| 🟪 `regfile_do_o[15:0]`, `regfile_rdy_o` | out | `REGFILE_DO_O`, `REGFILE_RDY_O` | read data, held until the next access ends; ready, one clock. A request held 4 clocks, 16 clocks between requests (else a `$warning`); wait for ready, its latency depends on the register; JTAG wins a collision |
 | 🟥 `cfg_en_i`, `reset_cfg_i` | in | – | config port on (it takes over the register file); synchronous register reset |
 | 🟥 `clk_cfg_i`, `cfgfile_valid_i`, `cfgfile_addr_i[7:0]`, `cfgfile_di_i[15:0]` | in | – | config clock, write strobe, address, data |
 
@@ -110,7 +110,7 @@ The GateMate SerDes by function. DS1001, the GateMate datasheet (section 2.5), d
 
 ## Parameters
 
-The vendor model's 115, plus `SERDES_ENABLE` and `SERDES_AUTO_INIT` of `CC_SERDES`: 117. All but 🟥 are `CC_SERDES` parameters, each the reset value of the register-file field of its name (`ALIGN_*` is `RX_ALIGN_*`, `RX_RESETDONE_GATE` is `RX_RESET_DONE_GATE`). **Default**: the vendor model's, in the BFM and SYNTH alike; five differ from DS1001's register map (Table 2.59) and `CC_SERDES`: `PLL_SET_OP_LOCK`, `PLL_CI`, `PLL_CP`, `RX_CDR_CKP`, `RX_CDR_LOCK_CFG`; `RX_EI_BIAS` (4) from `CC_SERDES` (0) only ([four-way compare](../README.md#ds1001-vendor-model-bfm-and-synth-where-they-differ)). **BFM**: M modelled, R read back only, – accepted, not modelled (analog or calibration).
+The vendor model's 115, plus `SERDES_ENABLE` and `SERDES_AUTO_INIT` of `CC_SERDES`: 117. All but 🟥 are `CC_SERDES` parameters, each the reset value of the register-file field of its name (`ALIGN_*` is `RX_ALIGN_*`, `RX_RESETDONE_GATE` is `RX_RESET_DONE_GATE`). **Default**: the vendor model's, in the BFM and SYNTH alike; five differ from DS1001's register map (Table 2.61) and `CC_SERDES`: `PLL_SET_OP_LOCK`, `PLL_CI`, `PLL_CP`, `RX_CDR_CKP`, `RX_CDR_LOCK_CFG`; `RX_EI_BIAS` (4) from `CC_SERDES` (0) only ([four-way compare](../README.md#ds1001-vendor-model-bfm-and-synth-where-they-differ)). **BFM**: M modelled, R read back only, – accepted, not modelled (analog or calibration).
 
 - 🟥 **wrapper only**: `TX_BUFFER_ADDR_WIDTH`; the four `RX_*_OVR`, which the wrapper packs into `RX_EN_EQA_EXT_VALUE` of `CC_SERDES`.
 
@@ -182,7 +182,7 @@ The vendor model's 115, plus `SERDES_ENABLE` and `SERDES_AUTO_INIT` of `CC_SERDE
 | `RX_EN_EQA`, `RX_EQA_LOCK_CFG`, `RX_EQA_CONFIG` | 0, 0, `16'h01C0` | – | DFE adaptation: on, lock configuration, configuration |
 | `RX_EQA_CKP_LF`, `RX_EQA_CKP_HF`, `RX_EQA_CKP_OFFSET` | `8'hA3`, `8'hA3`, `8'h01` | – | DFE loops: low- and high-frequency amplitude, offset |
 | `RX_TH_MON1`, `RX_TH_MON2`, `RX_TAPW` | 8, 8, 8 | – | monitor thresholds; DFE tap weight |
-| 🟥 `RX_TH_MON1_OVR`, `RX_TH_MON2_OVR`, `RX_TAPW_OVR`, `RX_AFE_OFFSET_OVR` | 0 each | – | use the values above, not adapted ones (bits 0 to 3 of `RX_EN_EQA_EXT_VALUE`) |
+| 🟥 `RX_TH_MON1_OVR`, `RX_TH_MON2_OVR`, `RX_TAPW_OVR`, `RX_AFE_OFFSET_OVR` | 0 each | – | use the values above, not adapted ones (bits 0 to 3 of `RX_EN_EQA_EXT_VALUE`). DS1001 Table 2.44: bits 0 and 1 reserved (`RX_TH_MON1_OVR`, `RX_TH_MON2_OVR`: 0 only, else `param_check` stops), `RX_TAPW_OVR` also fixes `RX_TH_MON1`, `RX_AFE_OFFSET_OVR` `RX_TH_MON2` |
 | `RX_MON_PH_OFFSET`, `RX_EYE_MEAS_CFG` | 0, 0 | – | monitor 2 phase offset; eye measurement window count |
 | `RX_DBG_MODE`, `RX_DBG_SEL`, `RX_DBG_SRAM_DELAY` | 0, 0, `6'h05` | – | RX debug |
 

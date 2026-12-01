@@ -61,9 +61,10 @@
 //
 //   Where DS1001 is silent, the BFM picks a behaviour at its ports: comma
 //   alignment (16 commas), lane rotation at 16/32 bits, the reset stages,
-//   regfile timing and the writes it drops, PRBS counts. Rules taken
-//   straight from DS1001 are tagged DS (RX_EI_EN_O).
-//   tb_rules checks them.
+//   regfile latency and the writes it drops, PRBS counts. Rules taken
+//   straight from DS1001 are tagged DS (RX_EI_EN_O). The regfile access
+//   rules of DS1001 2.5.7 (a request held 4 clocks, 16 clocks between
+//   accesses) give a $warning. tb_rules checks them.
 //
 //   The line: idle (electrical idle) is P = N for 20 UI; TX_ELEC_IDLE_I
 //   drives 0 on both pins, power down 1, on every simulator. Idle stops
@@ -109,10 +110,10 @@ module ccfpga_serdes
     parameter logic [ 7:0] RX_EQA_CKP_OFFSET        = 8'b000_00001,            // ... analog, not modelled
     parameter int          RX_EN_EQA                = 0,                       // RX equaliser adaptation on: analog, not modelled
     parameter logic [ 3:0] RX_EQA_LOCK_CFG          = 0,                       // ... its lock detector: analog, not modelled
-    parameter int          RX_TH_MON1_OVR           = 0,                       // RX monitor thresholds, overrides: analog, not modelled
-    parameter int          RX_TH_MON2_OVR           = 0,                       // ... analog, not modelled
-    parameter int          RX_TAPW_OVR              = 0,                       // RX equaliser tap weight, override: analog, not modelled
-    parameter int          RX_AFE_OFFSET_OVR        = 0,                       // RX front-end offset, override: analog, not modelled
+    parameter int          RX_TH_MON1_OVR           = 0,                       // reserved (DS1001 Table 2.44): 0; RX_TAPW_OVR covers it
+    parameter int          RX_TH_MON2_OVR           = 0,                       // reserved: 0; RX_AFE_OFFSET_OVR covers it
+    parameter int          RX_TAPW_OVR              = 0,                       // override of RX_TAPW and RX_TH_MON1: analog, not modelled
+    parameter int          RX_AFE_OFFSET_OVR        = 0,                       // override of RX_AFE_OFFSET and RX_TH_MON2: analog, not modelled
     parameter logic [ 4:0] RX_TH_MON1               = 8,                       // RX monitor threshold 1: analog, not modelled
     parameter logic [ 4:0] RX_TH_MON2               = 8,                       // RX monitor threshold 2: analog, not modelled
     parameter logic [ 4:0] RX_TAPW                  = 8,                       // RX equaliser tap weight: analog, not modelled
@@ -479,6 +480,19 @@ module ccfpga_serdes
   int        rf_wait;  // clocks to REGFILE_RDY_O; 0: no access
   bit [15:0] rf_do;    // REGFILE_DO_O then: the register, read or written
 
+  // DS1001 2.5.7: a request holds REGFILE_EN_I, _WE_I, _ADDR_I, _DI_I and
+  // _MASK_I for 4 clocks (a read: DI and MASK may change), and 16 clocks
+  // pass from one access to the next. The BFM takes a request at the rise
+  // of REGFILE_EN_I, as the vendor model; a broken rule gives a $warning.
+  int        rf_held;      // clocks the request is held so far; 0: none to check
+  int        rf_gap = 16;  // clocks since the last request, up to 16
+  bit [40:0] rf_req;       // the request: WE, ADDR, DI, MASK
+
+  function automatic bit [40:0] rf_req_now();
+    return {regfile_we_i, regfile_addr_i,
+            regfile_we_i ? regfile_di_i : 16'h0, regfile_we_i ? regfile_mask_i : 16'h0};
+  endfunction
+
   // a register's value: 0 for one the model has not
   task automatic rf_read(input bit [7:0] a, output bit [15:0] d);
     unique case (a)
@@ -514,10 +528,32 @@ module ccfpga_serdes
       rf_reset();
       regfile_en_d   = LO;
       rf_wait        = 0;
+      rf_held        = 0;
+      rf_gap         = 16;
       regfile_rdy_o <= LO;
       regfile_do_o  <= '0;
     end
     else begin
+      if (rf_held != 0) begin  // the request of the last rise: held 4 clocks?
+        if (!regfile_en_i || (rf_req_now() != rf_req)) begin
+          $warning("%m: regfile request held %0d clock(s): DS1001 2.5.7 asks 4, the same values", rf_held);
+          rf_held = 0;
+        end
+        else begin
+          rf_held = (rf_held == 3) ? 0 : rf_held + 1;
+        end
+      end
+      if (regfile_en_i && !regfile_en_d && !cfg_en_i) begin  // a new request
+        if (rf_gap < 16) begin
+          $warning("%m: regfile request %0d clock(s) after the last: DS1001 2.5.7 asks 16", rf_gap);
+        end
+        rf_gap  = 0;
+        rf_held = 1;
+        rf_req  = rf_req_now();
+      end
+      if (rf_gap < 16) begin
+        rf_gap++;
+      end
       access       = regfile_en_i && !regfile_en_d && !cfg_en_i && (rf_wait == 0);
       regfile_en_d = regfile_en_i;
       cfg_wr       = cfg_en_i && cfgfile_valid_i;
@@ -974,6 +1010,14 @@ module ccfpga_serdes
     n += chk_range("PLL_REF_SEL", PLL_REF_SEL, 0, 1);
     n += chk_range("PLL_REF_RTERM", PLL_REF_RTERM, 0, 1);
     n += chk_range("TX_PMA_LOOPBACK", TX_PMA_LOOPBACK, 0, 3);
+    // DS1001 (November 2026) Table 2.44: RX_EN_EQA_EXT_VALUE bits 0 and 1
+    // are reserved, bit 2 (RX_TAPW_OVR) also overrides RX_TH_MON1 and bit 3
+    // (RX_AFE_OFFSET_OVR) RX_TH_MON2. The vendor model still takes four
+    // separate overrides.
+    n += chk_range("RX_TH_MON1_OVR", RX_TH_MON1_OVR, 0, 0);
+    n += chk_range("RX_TH_MON2_OVR", RX_TH_MON2_OVR, 0, 0);
+    n += chk_range("RX_TAPW_OVR", RX_TAPW_OVR, 0, 1);
+    n += chk_range("RX_AFE_OFFSET_OVR", RX_AFE_OFFSET_OVR, 0, 1);
     // not in UG1001: the TX buffer stays 32
     // words deep (address width 5)
     n += chk_range("TX_BUFFER_ADDR_WIDTH", TX_BUFFER_ADDR_WIDTH, 5, 5);

@@ -67,10 +67,10 @@ module ccfpga_serdes #(
     parameter logic [ 7:0] RX_EQA_CKP_OFFSET        = 8'h01,
     parameter logic [ 0:0] RX_EN_EQA                = 0,
     parameter logic [ 3:0] RX_EQA_LOCK_CFG          = 0,
-    parameter logic [ 0:0] RX_TH_MON1_OVR           = 0,  // RX_EN_EQA_EXT_VALUE
-    parameter logic [ 0:0] RX_TH_MON2_OVR           = 0,  // RX_EN_EQA_EXT_VALUE
-    parameter logic [ 0:0] RX_TAPW_OVR              = 0,  // RX_EN_EQA_EXT_VALUE
-    parameter logic [ 0:0] RX_AFE_OFFSET_OVR        = 0,  // RX_EN_EQA_EXT_VALUE
+    parameter logic [ 0:0] RX_TH_MON1_OVR           = 0,  // RX_EN_EQA_EXT_VALUE[0]: reserved (DS1001 Table 2.44)
+    parameter logic [ 0:0] RX_TH_MON2_OVR           = 0,  // ... [1]: reserved
+    parameter logic [ 0:0] RX_TAPW_OVR              = 0,  // ... [2]: RX_TAPW and RX_TH_MON1
+    parameter logic [ 0:0] RX_AFE_OFFSET_OVR        = 0,  // ... [3]: RX_AFE_OFFSET and RX_TH_MON2
     parameter logic [ 4:0] RX_TH_MON1               = 8,
     parameter logic [ 4:0] RX_TH_MON2               = 8,
     parameter logic [ 4:0] RX_TAPW                  = 8,

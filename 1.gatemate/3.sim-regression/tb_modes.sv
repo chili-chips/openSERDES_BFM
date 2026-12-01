@@ -169,7 +169,8 @@ module tb_modes #(
       .rx_ei_en_o           ()
   );
 
-  // one register write: the SerDes enable through the config port
+  // one register write: the SerDes enable through the config port. A
+  // regfile request is held 4 clocks, 16 to the next (DS1001 2.5.7)
   task automatic reg_write(logic [7:0] a, logic [15:0] d);
     @(posedge clk_reg);
     reg_addr <= a;
@@ -177,7 +178,7 @@ module tb_modes #(
     reg_en   <= (a != 8'h5C);
     reg_we   <= 1'b1;
     cfg_en   <= (a == 8'h5C);
-    @(posedge clk_reg);
+    repeat (4) @(posedge clk_reg);
     reg_en <= 1'b0;
     reg_we <= 1'b0;
     cfg_en <= 1'b0;
@@ -189,16 +190,24 @@ module tb_modes #(
 
   task automatic reg_check(logic [7:0] a, logic [15:0] want);
     logic [15:0] got_d;
+    bit          got;
     @(posedge clk_reg);
     reg_addr <= a;
     reg_en   <= 1'b1;
-    @(posedge clk_reg);
-    reg_en <= 1'b0;
-    do begin
+    got = 1'b0;
+    // held 4 clocks; REGFILE_RDY_O may come while it is
+    for (int k = 0; (k < 4 || !got) && k < 1000; k++) begin
       @(posedge clk_reg);
-    end while (!rf_rdy);
-    got_d = rf_do;
-    if (got_d !== want) begin
+      if (k == 3) begin
+        reg_en <= 1'b0;
+      end
+      if (!got && rf_rdy) begin
+        got   = 1'b1;
+        got_d = rf_do;
+      end
+    end
+    repeat (16) @(posedge clk_reg);
+    if (!got || got_d !== want) begin
       rf_bad++;
       $display("ERROR: register 0x%02h reads 0x%04h, not 0x%04h", a, got_d, want);
     end
