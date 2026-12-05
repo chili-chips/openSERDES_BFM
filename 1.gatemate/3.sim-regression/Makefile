@@ -32,6 +32,11 @@
 #           ICARUS_MODELS  ICARUS_RUNS: the tb_modes runs of sim_icarus
 #           XSIM_MODELS    JANUS_MODELS: the tb_modes runs of sim_xsim, sim_janushdl
 #           XILINX_VIVADO  where Vivado is (default ~/Xilinx/2026.2/Vivado)
+#           SEED           Verilator: the registers start at random values, so a
+#                          missing reset shows; the seed is printed (default: a
+#                          random one). SEED=<n> repeats a run, SEED=off starts
+#                          them at 0. The random word phase runs (modes_rand) keep
+#                          their seeds 1 to 3, for both
 
 # a simulator that fails in a pipe (| tee) fails the target
 SHELL       := /bin/bash
@@ -49,6 +54,13 @@ LOGS  := $(W)/logs
 # 1ns/10ps (Verilator, xelab and jhdl --timescale). Icarus has no
 # option either: a command file (-c) gives it
 TIMESCALE := 1ns/10ps
+
+ifndef SEED
+  SEED := $(shell bash -c 'echo $$((RANDOM + 1))')
+endif
+export SEED
+RAND_ON   = $(if $(filter off,$(SEED)),,+verilator+rand+reset+2)
+SEED_ARGS = $(if $(RAND_ON),$(RAND_ON) +verilator+seed+$(SEED))
 ICARUS_TS := $(IW)/timescale.cf
 
 .PHONY: all sim_modes sim_rules sim_ppm sim_icarus sim_xsim sim_janushdl formal waves lint sanity regression clean
@@ -81,6 +93,7 @@ RULES_VLT  := verilator --binary --assert --timing --timescale $(TIMESCALE) -Wal
 RULES_GREP := grep -E "^TB_RULES: (DP .*|.*: FAIL .*)$$"
 
 sim_modes: | $(VW) $(LOGS)
+	@echo "SEED=$(SEED)"
 	@for m in NONE FAST ACCURATE; do for dp in 0 1 3; do \
 	  $(MODES_VLT) -GDP_SEL=$$dp -Mdir $(VW)/modes_$${m}_$$dp +define+CDR_MODEL=$$m +define+BHV_RX_WORD_PHASE_RANDOM=0 \
 	    $(BFM) tb_modes.sv > /dev/null; \
@@ -90,7 +103,7 @@ sim_modes: | $(VW) $(LOGS)
 	  dp=$${r%%:*}; c=$${r##*:}; \
 	  rm -f $(VW)/modes_NONE.txt $(VW)/modes_FAST.txt $(VW)/modes_ACCURATE.txt; \
 	  for m in NONE FAST ACCURATE; do \
-	    $(VW)/modes_$${m}_$$dp/Vtb_modes +comma=$$c +words=$(VW)/modes_$$m.txt | grep "TB_MODES" | tee -a $$L; \
+	    $(VW)/modes_$${m}_$$dp/Vtb_modes $(SEED_ARGS) +comma=$$c +words=$(VW)/modes_$$m.txt | grep "TB_MODES" | tee -a $$L; \
 	  done; \
 	  paste $(VW)/modes_ACCURATE.txt $(VW)/modes_NONE.txt $(VW)/modes_FAST.txt | awk -v tol=$(MODES_TOL_NS) \
 	    '{ for (i = 2; i <= 3; i++) { d = $$i - $$1; if (NR == 1 || d < lo[i]) lo[i] = d; if (NR == 1 || d > hi[i]) hi[i] = d; \
@@ -99,26 +112,27 @@ sim_modes: | $(VW) $(LOGS)
 	           a, lo[2], hi[2], lo[3], hi[3], NR, (bad || NR == 0) ? "FAIL" : "PASS" }' | tee -a $$L; \
 	done
 	@for m in NONE FAST ACCURATE; do for p in 1 4; do \
-	  $(VW)/modes_$${m}_3/Vtb_modes +prbs=$$p | grep "TB_MODES" | tee -a $(LOGS)/sim_modes.log; \
+	  $(VW)/modes_$${m}_3/Vtb_modes $(SEED_ARGS) +prbs=$$p | grep "TB_MODES" | tee -a $(LOGS)/sim_modes.log; \
 	done; done
 	@for m in NONE FAST; do \
-	  $(VW)/modes_$${m}_3/Vtb_modes +cfg1=063A +run_us=5000 | grep "TB_MODES" | tee -a $(LOGS)/sim_modes.log; \
+	  $(VW)/modes_$${m}_3/Vtb_modes $(SEED_ARGS) +cfg1=063A +run_us=5000 | grep "TB_MODES" | tee -a $(LOGS)/sim_modes.log; \
 	done
 	@for s in 1 2 3; do \
-	  $(VW)/modes_rand/Vtb_modes +comma=3 +verilator+seed+$$s | grep "TB_MODES" | tee -a $(LOGS)/sim_modes.log; \
+	  $(VW)/modes_rand/Vtb_modes $(RAND_ON) +comma=3 +verilator+seed+$$s | grep "TB_MODES" | tee -a $(LOGS)/sim_modes.log; \
 	done
 	@test $$(grep -c "^TB_MODES: .*: PASS$$" $(LOGS)/sim_modes.log) -eq 38
 	@test $$(grep -c "^MODES: .*: PASS$$" $(LOGS)/sim_modes.log) -eq 9
 	@$(MAKE) --no-print-directory sim_rules
 
 sim_rules: | $(VW) $(LOGS)
+	@echo "SEED=$(SEED)"
 	@rm -f $(LOGS)/sim_rules.log; for r in $(RULES_RUNS); do \
 	  dp=$${r%%:*}; sl=$${r#*:}; sl=$${sl%%:*}; m=$${r##*:}; o=$(VW)/rules_$${dp}_$${sl}_$$m; \
 	  $(RULES_VLT) -GDP=$$dp -GSLIDE=$$sl -Mdir $$o +define+CDR_MODEL=$$m $(BFM) tb_rules.sv > /dev/null; \
-	  $$o/Vtb_rules | $(RULES_GREP) | sed "s/^TB_RULES: DP/TB_RULES: $$m, DP/" | tee -a $(LOGS)/sim_rules.log; \
+	  $$o/Vtb_rules $(SEED_ARGS) | $(RULES_GREP) | sed "s/^TB_RULES: DP/TB_RULES: $$m, DP/" | tee -a $(LOGS)/sim_rules.log; \
 	done
 	@# a PHY that applies RX_POLARITY_I late (+serdes_rx_pol_lat): 64 bits, FAST
-	@$(VW)/rules_3_0_FAST/Vtb_rules +serdes_rx_pol_lat=16 | $(RULES_GREP) \
+	@$(VW)/rules_3_0_FAST/Vtb_rules $(SEED_ARGS) +serdes_rx_pol_lat=16 | $(RULES_GREP) \
 	  | sed "s/^TB_RULES: DP/TB_RULES: FAST, polarity 16 words late, DP/" | tee -a $(LOGS)/sim_rules.log
 	@test $$(grep -c "^TB_RULES: .*: PASS$$" $(LOGS)/sim_rules.log) -eq $$(( $(words $(RULES_RUNS)) + 1 ))
 
@@ -132,10 +146,11 @@ PPM_VLT  := verilator --binary --assert --timing --timescale $(TIMESCALE) -Wall 
             -Wno-PINCONNECTEMPTY --top-module tb_ppm $(MODEL)/ccfpga_serdes.vlt
 
 sim_ppm: | $(VW) $(LOGS)
+	@echo "SEED=$(SEED)"
 	@$(PPM_VLT) -Mdir $(VW)/ppm +define+CDR_MODEL=ACCURATE $(BFM) tb_ppm.sv > /dev/null
 	@: > $(LOGS)/sim_ppm.log; for r in $(PPM_RUNS); do \
 	  p=$${r%%:*}; c=$${r#*:}; c=$${c%%:*}; us=$${r##*:}; \
-	  $(VW)/ppm/Vtb_ppm +ppm=$$p +rxclk=$$c +run_us=$$us | grep "TB_PPM" | tee -a $(LOGS)/sim_ppm.log; \
+	  $(VW)/ppm/Vtb_ppm $(SEED_ARGS) +ppm=$$p +rxclk=$$c +run_us=$$us | grep "TB_PPM" | tee -a $(LOGS)/sim_ppm.log; \
 	done
 	@test $$(grep -c "^TB_PPM: .*: PASS" $(LOGS)/sim_ppm.log) -eq $(words $(PPM_RUNS))
 
@@ -209,6 +224,8 @@ sim_xsim: | $(XW) $(LOGS)
 
 # JanusHDL: the runs of sim_xsim. jhdl compiles at each run, in its own
 # work/janushdl/<run>/. A run with no result line shows its first errors
+# --xprop merge: an if or a case on X runs every branch and merges the
+# results, and the run lists where that happened
 JHDL         ?= jhdl
 JANUS_ERR    := grep -a -A1 -m3 -E "(^|: )error:" run.out || tail -5 run.out
 JW           := $(W)/janushdl
@@ -218,14 +235,14 @@ JANUS_S      ?= 900
 sim_janushdl: | $(LOGS)
 	@L=$(CURDIR)/$(LOGS)/sim_janushdl.log; rm -f $$L; touch $$L; for m in $(JANUS_MODELS); do \
 	  d=$(JW)/modes_$$m; rm -rf $$d; mkdir -p $$d; ( cd $$d; \
-	  timeout $(JANUS_S) $(JHDL) --top tb_modes --timescale $(TIMESCALE) +define+CDR_MODEL=$$m +define+BHV_RX_WORD_PHASE_RANDOM=0 -gDP_SEL=3 \
+	  timeout $(JANUS_S) $(JHDL) --top tb_modes --timescale $(TIMESCALE) --xprop merge +define+CDR_MODEL=$$m +define+BHV_RX_WORD_PHASE_RANDOM=0 -gDP_SEL=3 \
 	    $(XSIM_BFM) $(CURDIR)/tb_modes.sv +comma=0 +words=modes_$$m.txt > run.out 2>&1 || true; \
 	  grep "TB_MODES" run.out | tee -a $$L || { echo "TB_MODES: $$m: no result:"; $(JANUS_ERR); } | tee -a $$L ); \
 	done
 	@L=$(CURDIR)/$(LOGS)/sim_janushdl.log; for r in $(RULES_RUNS); do \
 	  dp=$${r%%:*}; sl=$${r#*:}; sl=$${sl%%:*}; m=$${r##*:}; d=$(JW)/rules_$${dp}_$${sl}_$$m; \
 	  rm -rf $$d; mkdir -p $$d; ( cd $$d; \
-	  timeout $(JANUS_S) $(JHDL) --top tb_rules --timescale $(TIMESCALE) +define+CDR_MODEL=$$m -gDP=$$dp -gSLIDE=$$sl \
+	  timeout $(JANUS_S) $(JHDL) --top tb_rules --timescale $(TIMESCALE) --xprop merge +define+CDR_MODEL=$$m -gDP=$$dp -gSLIDE=$$sl \
 	    $(XSIM_BFM) $(CURDIR)/tb_rules.sv > run.out 2>&1 || true; \
 	  $(RULES_GREP) run.out | sed "s/^TB_RULES: DP/TB_RULES: $$m, DP/" | tee -a $$L || \
 	    { echo "TB_RULES: $$r: no result:"; $(JANUS_ERR); } | tee -a $$L ); \
@@ -252,8 +269,8 @@ waves: $(ICARUS_TS) | $(LOGS)
 	    +define+BHV_RX_WORD_PHASE_RANDOM=0 +define+WAVES $(BFM) tb_modes.sv > /dev/null; \
 	  $(RULES_VLT) --trace-fst -GDP=3 -GSLIDE=0 -Mdir $(VW)/waves_rules +define+CDR_MODEL=FAST \
 	    +define+WAVES $(BFM) tb_rules.sv > /dev/null; \
-	  ( cd $(WV) && ../verilator/waves_modes/Vtb_modes +comma=0 | grep "TB_MODES" ); \
-	  ( cd $(WV) && ../verilator/waves_rules/Vtb_rules | $(RULES_GREP) ) ;; \
+	  ( cd $(WV) && ../verilator/waves_modes/Vtb_modes $(SEED_ARGS) +comma=0 | grep "TB_MODES" ); \
+	  ( cd $(WV) && ../verilator/waves_rules/Vtb_rules $(SEED_ARGS) | $(RULES_GREP) ) ;; \
 	icarus) \
 	  mkdir -p $(IW); \
 	  iverilog -g2012 -c $(ICARUS_TS) -DCDR_MODEL=ACCURATE -DWAVES -Ptb_modes.DP_SEL=3 -o $(IW)/waves_modes.vvp $(BFM) tb_modes.sv 2>&1 \
