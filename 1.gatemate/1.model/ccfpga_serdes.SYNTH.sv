@@ -271,6 +271,11 @@ module ccfpga_serdes #(
   assign refclk_sel_o = PLL_REF_SEL;
   assign refclk_rterm_o = PLL_REF_RTERM;
 
+  // BEWARE FIXME: nextpnr does not time any CC_SERDES port, inputs or outputs,
+  // so a timing PASS says nothing about them. The user design must make them
+  // safe itself: openCologne-PCIE drives the TX inputs from falling-edge flops.
+  // Tickets: chili-chips/openCologne-PCIE#35 (CC_SERDES), and #56 there (the
+  // other GateMate primitives with untimed ports); upstream YosysHQ/nextpnr#1882
   CC_SERDES #(
       .RX_WAIT_CDR_LOCK         (RX_WAIT_CDR_LOCK),
       .RX_RESET_DONE_GATE       (RX_RESETDONE_GATE),
