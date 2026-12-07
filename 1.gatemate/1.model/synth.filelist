@@ -1,0 +1,8 @@
+// SPDX-FileCopyrightText: 2026 Chili.CHIPS
+//
+// SPDX-License-Identifier: BSD-3-Clause
+
+// ccfpga_serdes for the chip: CC_SERDES behind the BFM's ports, for
+// synthesis and RTL lint. Not with bfm.filelist: both are ccfpga_serdes,
+// and CC_SERDES is a black box of the GateMate cell library.
+ccfpga_serdes.SYNTH.sv

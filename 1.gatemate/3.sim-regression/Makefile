@@ -20,7 +20,7 @@
 #   make waves       the waveforms for WaveCrux: tb_modes (64 bits, ACCURATE) and tb_rules
 #                    (64 bits, FAST), each an FST and its session in work/waves/
 #                    (wavecrux-session.py); WAVES_SIM=verilator (default) or icarus
-#   make lint        Verible on the BFM and the test benches (lint.verible)
+#   make lint        Verible on bfm.filelist, synth.filelist and the test benches (lint.verible)
 #   make sanity      the sanity list (run-sanity.sh), about 2 minutes
 #   make regression  the regression list (run-regression.sh)
 #   make clean       removes work/
@@ -43,12 +43,18 @@ SHELL       := /bin/bash
 .SHELLFLAGS := -o pipefail -ec
 
 MODEL := ../1.model
-BFM   := $(MODEL)/ccfpga_serdes_pkg.sv $(MODEL)/ccfpga_serdes.BFM.sv
 W     := work
 VW    := $(W)/verilator
 IW    := $(W)/icarus
 XW    := $(W)/xsim
 LOGS  := $(W)/logs
+
+# The model: 1.model/bfm.filelist (synthesis: synth.filelist), rendered by
+# ../../filelist.sh into work/<list>.f, absolute paths. Verilator and
+# JanusHDL take it with -f, Icarus with -c, XSIM as a .prj (xsim_prj)
+FILELIST := bash ../../filelist.sh
+BFM_F    := $(W)/bfm.f
+SYNTH_F  := $(W)/synth.f
 
 # The HDL has no `timescale: each simulator takes it on its command line.
 # 1ns/10ps (Verilator, xelab and jhdl --timescale). Icarus has no
@@ -63,12 +69,16 @@ RAND_ON   = $(if $(filter off,$(SEED)),,+verilator+rand+reset+2)
 SEED_ARGS = $(if $(RAND_ON),$(RAND_ON) +verilator+seed+$(SEED))
 ICARUS_TS := $(IW)/timescale.cf
 
-.PHONY: all sim_modes sim_rules sim_ppm sim_icarus sim_xsim sim_janushdl formal waves lint sanity regression clean
+.PHONY: all sim_modes sim_rules sim_ppm sim_icarus sim_xsim sim_janushdl formal waves lint sanity regression clean FORCE
 
 all: sim_icarus sim_modes formal
 
-$(VW) $(IW) $(XW) $(LOGS):
+$(W) $(VW) $(IW) $(XW) $(LOGS):
 	@mkdir -p $@
+
+# rendered at every run: a nested list may have changed
+$(W)/%.f: $(MODEL)/%.filelist FORCE | $(W)
+	@$(FILELIST) $< > $@.tmp && mv -f $@.tmp $@
 
 $(ICARUS_TS): | $(IW)
 	@echo "+timescale+$(TIMESCALE)" > $@
@@ -92,13 +102,13 @@ RULES_VLT  := verilator --binary --assert --timing --timescale $(TIMESCALE) -Wal
 # a tb_rules run's lines: the total, and any rule that failed
 RULES_GREP := grep -E "^TB_RULES: (DP .*|.*: FAIL .*)$$"
 
-sim_modes: | $(VW) $(LOGS)
+sim_modes: $(BFM_F) | $(VW) $(LOGS)
 	@echo "SEED=$(SEED)"
 	@for m in NONE FAST ACCURATE; do for dp in 0 1 3; do \
 	  $(MODES_VLT) -GDP_SEL=$$dp -Mdir $(VW)/modes_$${m}_$$dp +define+CDR_MODEL=$$m +define+BHV_RX_WORD_PHASE_RANDOM=0 \
-	    $(BFM) tb_modes.sv > /dev/null; \
+	    -f $(BFM_F) tb_modes.sv > /dev/null; \
 	done; done
-	@$(MODES_VLT) -GDP_SEL=3 -GALIGN="2'b11" -Mdir $(VW)/modes_rand +define+CDR_MODEL=ACCURATE $(BFM) tb_modes.sv > /dev/null
+	@$(MODES_VLT) -GDP_SEL=3 -GALIGN="2'b11" -Mdir $(VW)/modes_rand +define+CDR_MODEL=ACCURATE -f $(BFM_F) tb_modes.sv > /dev/null
 	@L=$(LOGS)/sim_modes.log; rm -f $$L; for r in $(MODES_RUNS); do \
 	  dp=$${r%%:*}; c=$${r##*:}; \
 	  rm -f $(VW)/modes_NONE.txt $(VW)/modes_FAST.txt $(VW)/modes_ACCURATE.txt; \
@@ -124,11 +134,11 @@ sim_modes: | $(VW) $(LOGS)
 	@test $$(grep -c "^MODES: .*: PASS$$" $(LOGS)/sim_modes.log) -eq 9
 	@$(MAKE) --no-print-directory sim_rules
 
-sim_rules: | $(VW) $(LOGS)
+sim_rules: $(BFM_F) | $(VW) $(LOGS)
 	@echo "SEED=$(SEED)"
 	@rm -f $(LOGS)/sim_rules.log; for r in $(RULES_RUNS); do \
 	  dp=$${r%%:*}; sl=$${r#*:}; sl=$${sl%%:*}; m=$${r##*:}; o=$(VW)/rules_$${dp}_$${sl}_$$m; \
-	  $(RULES_VLT) -GDP=$$dp -GSLIDE=$$sl -Mdir $$o +define+CDR_MODEL=$$m $(BFM) tb_rules.sv > /dev/null; \
+	  $(RULES_VLT) -GDP=$$dp -GSLIDE=$$sl -Mdir $$o +define+CDR_MODEL=$$m -f $(BFM_F) tb_rules.sv > /dev/null; \
 	  $$o/Vtb_rules $(SEED_ARGS) | $(RULES_GREP) | sed "s/^TB_RULES: DP/TB_RULES: $$m, DP/" | tee -a $(LOGS)/sim_rules.log; \
 	done
 	@# a PHY that applies RX_POLARITY_I late (+serdes_rx_pol_lat): 64 bits, FAST
@@ -145,9 +155,9 @@ PPM_RUNS ?= 300:rec:400 -300:rec:400 -90:rec:400 600:rec:400 -1000:local:400 100
 PPM_VLT  := verilator --binary --assert --timing --timescale $(TIMESCALE) -Wall -Wno-DECLFILENAME -Wno-UNUSEDSIGNAL \
             -Wno-PINCONNECTEMPTY --top-module tb_ppm $(MODEL)/ccfpga_serdes.vlt
 
-sim_ppm: | $(VW) $(LOGS)
+sim_ppm: $(BFM_F) | $(VW) $(LOGS)
 	@echo "SEED=$(SEED)"
-	@$(PPM_VLT) -Mdir $(VW)/ppm +define+CDR_MODEL=ACCURATE $(BFM) tb_ppm.sv > /dev/null
+	@$(PPM_VLT) -Mdir $(VW)/ppm +define+CDR_MODEL=ACCURATE -f $(BFM_F) tb_ppm.sv > /dev/null
 	@: > $(LOGS)/sim_ppm.log; for r in $(PPM_RUNS); do \
 	  p=$${r%%:*}; c=$${r#*:}; c=$${c%%:*}; us=$${r##*:}; \
 	  $(VW)/ppm/Vtb_ppm $(SEED_ARGS) +ppm=$$p +rxclk=$$c +run_us=$$us | grep "TB_PPM" | tee -a $(LOGS)/sim_ppm.log; \
@@ -165,11 +175,11 @@ ICARUS_RUNS   ?= 0:1:0 1:3:0 1:1:1 3:0:0 3:3:3
 # tb_ppm in Icarus: ppm:rxclk:run_us, short (ACCURATE is slow there)
 ICARUS_PPM    ?= -90:rec:100 -1000:local:100
 
-sim_icarus: $(ICARUS_TS) | $(IW) $(LOGS)
+sim_icarus: $(ICARUS_TS) $(BFM_F) | $(IW) $(LOGS)
 	@L=$(LOGS)/sim_icarus.log; rm -f $$L; for m in $(ICARUS_MODELS); do for r in $(ICARUS_RUNS); do \
 	  dp=$${r%%:*}; c=$${r#*:}; c=$${c%%:*}; al=$${r##*:}; v=$(IW)/modes_$${m}_$${dp}_$$al.vvp; \
 	  rm -f $$v; \
-	  iverilog -g2012 -c $(ICARUS_TS) -DCDR_MODEL=$$m -Ptb_modes.DP_SEL=$$dp -Ptb_modes.ALIGN=$$al -o $$v $(BFM) tb_modes.sv 2>&1 \
+	  iverilog -g2012 -c $(ICARUS_TS) -c $(BFM_F) -DCDR_MODEL=$$m -Ptb_modes.DP_SEL=$$dp -Ptb_modes.ALIGN=$$al -o $$v tb_modes.sv 2>&1 \
 	    | { grep -v "sorry: Case unique" || true; }; \
 	  test -f $$v; \
 	  vvp -N $$v +model=$$m +comma=$$c +nolut | grep "TB_MODES" | tee -a $$L; \
@@ -177,12 +187,12 @@ sim_icarus: $(ICARUS_TS) | $(IW) $(LOGS)
 	@for r in $(RULES_RUNS); do \
 	  dp=$${r%%:*}; sl=$${r#*:}; sl=$${sl%%:*}; m=$${r##*:}; v=$(IW)/rules_$${dp}_$${sl}_$$m.vvp; \
 	  rm -f $$v; \
-	  iverilog -g2012 -c $(ICARUS_TS) -DCDR_MODEL=$$m -Ptb_rules.DP=$$dp -Ptb_rules.SLIDE=$$sl -o $$v $(BFM) tb_rules.sv 2>&1 \
+	  iverilog -g2012 -c $(ICARUS_TS) -c $(BFM_F) -DCDR_MODEL=$$m -Ptb_rules.DP=$$dp -Ptb_rules.SLIDE=$$sl -o $$v tb_rules.sv 2>&1 \
 	    | { grep -v "sorry: Case unique" || true; }; \
 	  test -f $$v; \
 	  vvp -N $$v | $(RULES_GREP) | sed "s/^TB_RULES: DP/TB_RULES: $$m, DP/" | tee -a $(LOGS)/sim_icarus.log; \
 	done
-	@iverilog -g2012 -c $(ICARUS_TS) -DCDR_MODEL=ACCURATE -o $(IW)/ppm.vvp $(BFM) tb_ppm.sv 2>&1 \
+	@iverilog -g2012 -c $(ICARUS_TS) -c $(BFM_F) -DCDR_MODEL=ACCURATE -o $(IW)/ppm.vvp tb_ppm.sv 2>&1 \
 	  | { grep -v "sorry: Case unique" || true; }
 	@for r in $(ICARUS_PPM); do \
 	  p=$${r%%:*}; c=$${r#*:}; c=$${c%%:*}; us=$${r##*:}; \
@@ -194,16 +204,17 @@ sim_icarus: $(ICARUS_TS) | $(IW) $(LOGS)
 
 # Vivado XSIM: tb_modes at 64 bits, comma in lane 0, each CDR_MODEL; then
 # tb_rules. xvlog, xelab and xsim write in the current directory: each run
-# builds and runs in its own work/xsim/<run>/
+# builds and runs in its own work/xsim/<run>/, from run.prj: the model
+# list, then the test bench (xsim_prj, in the run folder)
 XILINX_VIVADO ?= $(HOME)/Xilinx/2026.2/Vivado
-XSIM_BFM      := $(abspath $(BFM))
 XSIM_MODELS   ?= NONE FAST ACCURATE
+xsim_prj       = { sed "s|^|sv work |" $(CURDIR)/$(BFM_F); echo "sv work $(CURDIR)/$(1)"; } > run.prj
 
-sim_xsim: | $(XW) $(LOGS)
+sim_xsim: $(BFM_F) | $(XW) $(LOGS)
 	@L=$(CURDIR)/$(LOGS)/sim_xsim.log; rm -f $$L; for m in $(XSIM_MODELS); do \
-	  d=$(XW)/modes_$$m; rm -rf $$d; mkdir -p $$d; ( cd $$d; \
-	  $(XILINX_VIVADO)/bin/xvlog -sv --nolog -d CDR_MODEL=$$m -d BHV_RX_WORD_PHASE_RANDOM=0 $(XSIM_BFM) \
-	    $(CURDIR)/tb_modes.sv > xvlog.out 2>&1 || { cat xvlog.out; exit 1; }; \
+	  d=$(XW)/modes_$$m; rm -rf $$d; mkdir -p $$d; ( cd $$d; $(call xsim_prj,tb_modes.sv); \
+	  $(XILINX_VIVADO)/bin/xvlog --nolog -d CDR_MODEL=$$m -d BHV_RX_WORD_PHASE_RANDOM=0 -prj run.prj \
+	    > xvlog.out 2>&1 || { cat xvlog.out; exit 1; }; \
 	  $(XILINX_VIVADO)/bin/xelab --nolog --timescale $(TIMESCALE) -generic_top DP_SEL=3 --snapshot s work.tb_modes \
 	    > xelab.out 2>&1 || { cat xelab.out; exit 1; }; \
 	  $(XILINX_VIVADO)/bin/xsim s --nolog -R -testplusarg comma=0 -testplusarg words=modes_$$m.txt > run.out 2>&1; \
@@ -211,8 +222,8 @@ sim_xsim: | $(XW) $(LOGS)
 	done
 	@L=$(CURDIR)/$(LOGS)/sim_xsim.log; for r in $(RULES_RUNS); do \
 	  dp=$${r%%:*}; sl=$${r#*:}; sl=$${sl%%:*}; m=$${r##*:}; d=$(XW)/rules_$${dp}_$${sl}_$$m; \
-	  rm -rf $$d; mkdir -p $$d; ( cd $$d; \
-	  $(XILINX_VIVADO)/bin/xvlog -sv --nolog -d CDR_MODEL=$$m $(XSIM_BFM) $(CURDIR)/tb_rules.sv \
+	  rm -rf $$d; mkdir -p $$d; ( cd $$d; $(call xsim_prj,tb_rules.sv); \
+	  $(XILINX_VIVADO)/bin/xvlog --nolog -d CDR_MODEL=$$m -prj run.prj \
 	    > xvlog.out 2>&1 || { cat xvlog.out; exit 1; }; \
 	  $(XILINX_VIVADO)/bin/xelab --nolog --timescale $(TIMESCALE) -generic_top DP=$$dp -generic_top SLIDE=$$sl --snapshot s work.tb_rules \
 	    > xelab.out 2>&1 || { cat xelab.out; exit 1; }; \
@@ -232,18 +243,18 @@ JW           := $(W)/janushdl
 JANUS_MODELS ?= NONE FAST ACCURATE
 JANUS_S      ?= 900
 
-sim_janushdl: | $(LOGS)
+sim_janushdl: $(BFM_F) | $(LOGS)
 	@L=$(CURDIR)/$(LOGS)/sim_janushdl.log; rm -f $$L; touch $$L; for m in $(JANUS_MODELS); do \
 	  d=$(JW)/modes_$$m; rm -rf $$d; mkdir -p $$d; ( cd $$d; \
 	  timeout $(JANUS_S) $(JHDL) --top tb_modes --timescale $(TIMESCALE) --xprop merge +define+CDR_MODEL=$$m +define+BHV_RX_WORD_PHASE_RANDOM=0 -gDP_SEL=3 \
-	    $(XSIM_BFM) $(CURDIR)/tb_modes.sv +comma=0 +words=modes_$$m.txt > run.out 2>&1 || true; \
+	    -f $(CURDIR)/$(BFM_F) $(CURDIR)/tb_modes.sv +comma=0 +words=modes_$$m.txt > run.out 2>&1 || true; \
 	  grep "TB_MODES" run.out | tee -a $$L || { echo "TB_MODES: $$m: no result:"; $(JANUS_ERR); } | tee -a $$L ); \
 	done
 	@L=$(CURDIR)/$(LOGS)/sim_janushdl.log; for r in $(RULES_RUNS); do \
 	  dp=$${r%%:*}; sl=$${r#*:}; sl=$${sl%%:*}; m=$${r##*:}; d=$(JW)/rules_$${dp}_$${sl}_$$m; \
 	  rm -rf $$d; mkdir -p $$d; ( cd $$d; \
 	  timeout $(JANUS_S) $(JHDL) --top tb_rules --timescale $(TIMESCALE) --xprop merge +define+CDR_MODEL=$$m -gDP=$$dp -gSLIDE=$$sl \
-	    $(XSIM_BFM) $(CURDIR)/tb_rules.sv > run.out 2>&1 || true; \
+	    -f $(CURDIR)/$(BFM_F) $(CURDIR)/tb_rules.sv > run.out 2>&1 || true; \
 	  $(RULES_GREP) run.out | sed "s/^TB_RULES: DP/TB_RULES: $$m, DP/" | tee -a $$L || \
 	    { echo "TB_RULES: $$r: no result:"; $(JANUS_ERR); } | tee -a $$L ); \
 	done
@@ -261,21 +272,21 @@ WAVES_SIM ?= verilator
 WV        := $(W)/waves
 PYTHON    ?= python3
 
-waves: $(ICARUS_TS) | $(LOGS)
+waves: $(ICARUS_TS) $(BFM_F) | $(LOGS)
 	@mkdir -p $(WV)
 	@case $(WAVES_SIM) in \
 	verilator) \
 	  $(MODES_VLT) --trace-fst -GDP_SEL=3 -Mdir $(VW)/waves_modes +define+CDR_MODEL=ACCURATE \
-	    +define+BHV_RX_WORD_PHASE_RANDOM=0 +define+WAVES $(BFM) tb_modes.sv > /dev/null; \
+	    +define+BHV_RX_WORD_PHASE_RANDOM=0 +define+WAVES -f $(BFM_F) tb_modes.sv > /dev/null; \
 	  $(RULES_VLT) --trace-fst -GDP=3 -GSLIDE=0 -Mdir $(VW)/waves_rules +define+CDR_MODEL=FAST \
-	    +define+WAVES $(BFM) tb_rules.sv > /dev/null; \
+	    +define+WAVES -f $(BFM_F) tb_rules.sv > /dev/null; \
 	  ( cd $(WV) && ../verilator/waves_modes/Vtb_modes $(SEED_ARGS) +comma=0 | grep "TB_MODES" ); \
 	  ( cd $(WV) && ../verilator/waves_rules/Vtb_rules $(SEED_ARGS) | $(RULES_GREP) ) ;; \
 	icarus) \
 	  mkdir -p $(IW); \
-	  iverilog -g2012 -c $(ICARUS_TS) -DCDR_MODEL=ACCURATE -DWAVES -Ptb_modes.DP_SEL=3 -o $(IW)/waves_modes.vvp $(BFM) tb_modes.sv 2>&1 \
+	  iverilog -g2012 -c $(ICARUS_TS) -c $(BFM_F) -DCDR_MODEL=ACCURATE -DWAVES -Ptb_modes.DP_SEL=3 -o $(IW)/waves_modes.vvp tb_modes.sv 2>&1 \
 	    | { grep -v "sorry: Case unique" || true; }; \
-	  iverilog -g2012 -c $(ICARUS_TS) -DCDR_MODEL=FAST -DWAVES -Ptb_rules.DP=3 -Ptb_rules.SLIDE=0 -o $(IW)/waves_rules.vvp $(BFM) tb_rules.sv 2>&1 \
+	  iverilog -g2012 -c $(ICARUS_TS) -c $(BFM_F) -DCDR_MODEL=FAST -DWAVES -Ptb_rules.DP=3 -Ptb_rules.SLIDE=0 -o $(IW)/waves_rules.vvp tb_rules.sv 2>&1 \
 	    | { grep -v "sorry: Case unique" || true; }; \
 	  ( cd $(WV) && vvp -N ../icarus/waves_modes.vvp -fst +model=ACCURATE +comma=0 +nolut | grep "TB_MODES" ); \
 	  ( cd $(WV) && vvp -N ../icarus/waves_rules.vvp -fst | $(RULES_GREP) ) ;; \
@@ -286,12 +297,13 @@ waves: $(ICARUS_TS) | $(LOGS)
 	  $(PYTHON) wavecrux-session.py $$t $(WV)/$(WAVES_SIM).$$t.fst $(WV)/$(WAVES_SIM).$$t.wavecrux; \
 	done
 
-# Verible on the BFM and the test benches (lint.verible: our rule set)
+# Verible on both model lists and the test benches (lint.verible: our rule set)
 VERIBLE_LINT ?= verible-verilog-lint
-LINT_SRC     := $(wildcard $(MODEL)/*.sv) tb_modes.sv tb_rules.sv tb_ppm.sv
+LINT_TB      := tb_modes.sv tb_rules.sv tb_ppm.sv
 
-lint:
-	@$(VERIBLE_LINT) --rules_config=lint.verible $(LINT_SRC) && echo "lint: Verible, $(words $(LINT_SRC)) files, clean"
+lint: $(BFM_F) $(SYNTH_F)
+	@s="$$(cat $(BFM_F) $(SYNTH_F)) $(LINT_TB)"; \
+	  $(VERIBLE_LINT) --rules_config=lint.verible $$s && echo "lint: Verible, $$(echo $$s | wc -w) files, clean"
 
 sanity:
 	@bash run-sanity.sh

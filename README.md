@@ -123,10 +123,10 @@ Add it as a submodule, e.g. at `2.rtl/1.phy/openSERDES_BFM`:
 git submodule add https://github.com/chili-chips/openSERDES_BFM.git 2.rtl/1.phy/openSERDES_BFM
 ```
 
-Then point the file lists at the Target, package first:
+Then include the Target's file list in yours (paths in a list are relative to the list; `filelist.sh` renders one to absolute paths):
 
-- simulation: `1.gatemate/1.model/ccfpga_serdes_pkg.sv`, `1.gatemate/1.model/ccfpga_serdes.BFM.sv`
-- synthesis: `1.gatemate/1.model/ccfpga_serdes.SYNTH.sv`
+- simulation: `-F 1.gatemate/1.model/bfm.filelist` (the package, then the model)
+- synthesis: `-F 1.gatemate/1.model/synth.filelist` (`ccfpga_serdes.SYNTH.sv`)
 - Verilator: `1.gatemate/1.model/ccfpga_serdes.vlt` turns lint off for the model; `CDR_MODEL` is a define (`+define+CDR_MODEL=FAST`)
 - timescale: none in the HDL; give `1ns/10ps` on the simulator command line. Verilator `--timescale 1ns/10ps`, XSIM `xelab --timescale 1ns/10ps`, Icarus a command file (`iverilog -c FILE`, the file holding `+timescale+1ns/10ps`); JanusHDL always uses 1ns/1ps
 

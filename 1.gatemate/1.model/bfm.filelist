@@ -1,0 +1,10 @@
+// SPDX-FileCopyrightText: 2026 Chili.CHIPS
+//
+// SPDX-License-Identifier: BSD-3-Clause
+
+// The GateMate SerDes BFM, for simulation: the package, then the model.
+// Paths relative to this file. Defines: CDR_MODEL, BHV_RX_WORD_PHASE_RANDOM
+// (ccfpga_serdes_pkg.sv). Verilator also takes ccfpga_serdes.vlt.
+// For the chip: synth.filelist (the same module name, ccfpga_serdes).
+ccfpga_serdes_pkg.sv
+ccfpga_serdes.BFM.sv

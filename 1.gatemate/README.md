@@ -39,6 +39,7 @@ It was developed in [openCologne](https://github.com/chili-chips/openCologne) (7
 | [`1.model/ccfpga_serdes.BFM.sv`](1.model/ccfpga_serdes.BFM.sv) | the model, for simulation |
 | [`1.model/ccfpga_serdes.SYNTH.sv`](1.model/ccfpga_serdes.SYNTH.sv) | for synthesis: `CC_SERDES` behind the model's ports and parameters |
 | [`1.model/ccfpga_serdes_pkg.sv`](1.model/ccfpga_serdes_pkg.sv) | 8b/10b codec and PRBS as functions, the model settings (`CDR_MODEL`, `BHV_*`) |
+| [`1.model/bfm.filelist`](1.model/bfm.filelist), [`synth.filelist`](1.model/synth.filelist) | the file lists, for simulation and for the chip; every flow here reads them through [`../filelist.sh`](../filelist.sh) |
 | [`3.sim-regression/Makefile`](3.sim-regression/Makefile) | its own tests: `make` in this folder runs `sim_modes`, `sim_icarus` and `formal`; output in `work/` |
 | [`3.sim-regression/run-sanity.sh`](3.sim-regression/run-sanity.sh), [`run-regression.sh`](3.sim-regression/run-regression.sh) | the sanity and regression lists (`make sanity`, `make regression`) |
 | [`3.sim-regression/tb_modes.sv`](3.sim-regression/tb_modes.sv) | one model looped back: the three `CDR_MODEL`s against each other, PRBS, decode table, registers |

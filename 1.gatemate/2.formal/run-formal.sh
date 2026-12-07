@@ -8,16 +8,23 @@
 set -u
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
-MODEL_DIR="$(cd "${HERE}/../1.model" && pwd)"
 YOSYS=${YOSYS:-yosys}
+
+# The proofs read the package(s) of the model list (1.model/bfm.filelist),
+# not the model itself
+PKG=$(bash "${HERE}/../../filelist.sh" "${HERE}/../1.model/bfm.filelist" | grep '_pkg\.sv$') || {
+  echo "ERROR: no package in 1.model/bfm.filelist"
+  exit 1
+}
 
 if command -v cygpath >/dev/null 2>&1; then
   HERE_Y=$(cygpath -m "${HERE}")
-  MODEL_DIR_Y=$(cygpath -m "${MODEL_DIR}")
+  PKG_Y=$(for f in ${PKG}; do cygpath -m "$f"; done)
 else
   HERE_Y="${HERE}"
-  MODEL_DIR_Y="${MODEL_DIR}"
+  PKG_Y="${PKG}"
 fi
+PKG_Y=$(echo ${PKG_Y})
 
 if ! command -v "${YOSYS}" >/dev/null 2>&1; then
   echo "ERROR: yosys not found on PATH"
@@ -34,7 +41,7 @@ run_prop () {
   printf '  %-22s %s\n' "${top}" "${desc}"
 
   out=$("${YOSYS}" -p "
-      read_slang ${MODEL_DIR_Y}/ccfpga_serdes_pkg.sv ${HERE_Y}/fv_8b10b.sv --top ${top}
+      read_slang ${PKG_Y} ${HERE_Y}/fv_8b10b.sv --top ${top}
       hierarchy -top ${top}
       proc; opt; memory; opt -full
       sat -verify -prove ok 1 -show-inputs
@@ -53,7 +60,7 @@ run_prop () {
 echo ""
 echo "============================================================="
 echo "  Formal verification - open 8b/10b codec"
-echo "  source under proof: ${MODEL_DIR_Y}/ccfpga_serdes_pkg.sv"
+echo "  source under proof: ${PKG_Y}"
 echo "  (the exact same file the simulation model includes)"
 echo "============================================================="
 echo ""
@@ -79,8 +86,8 @@ if command -v "${IVL}" >/dev/null 2>&1; then
   mkdir -p "${BUILD}"
   # no `timescale in the HDL: Icarus takes it from a command file
   echo "+timescale+1ns/10ps" > "${BUILD}/timescale.cf"
-  if "${IVL}" -g2012 -c "${BUILD}/timescale.cf" -I "${MODEL_DIR}" \
-       -o "${BUILD}/fv_exh.vvp" "${MODEL_DIR}/ccfpga_serdes_pkg.sv" "${HERE}/fv_8b10b_exhaustive.sv" 2>&1; then
+  if "${IVL}" -g2012 -c "${BUILD}/timescale.cf" \
+       -o "${BUILD}/fv_exh.vvp" ${PKG} "${HERE}/fv_8b10b_exhaustive.sv" 2>&1; then
     if "${VVP}" -N "${BUILD}/fv_exh.vvp" | tee "${BUILD}/fv_exh.log" \
          | grep -q "PASSED"; then
       pass=$((pass+1))
