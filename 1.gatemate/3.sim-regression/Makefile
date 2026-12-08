@@ -236,8 +236,11 @@ sim_xsim: $(BFM_F) | $(XW) $(LOGS)
 # JanusHDL: the runs of sim_xsim. jhdl compiles at each run, in its own
 # work/janushdl/<run>/. A run with no result line shows its first errors
 # --xprop merge: an if or a case on X runs every branch and merges the
-# results, and the run lists where that happened
+# results, and the run lists where that happened. --strict: code IEEE 1800
+# forbids is an error, also where its meaning is clear (without it: a
+# warning, simulated as written; jhdl 0.31 or later)
 JHDL         ?= jhdl
+JHDL_FLAGS   ?= --xprop merge --strict
 JANUS_ERR    := grep -a -A1 -m3 -E "(^|: )error:" run.out || tail -5 run.out
 JW           := $(W)/janushdl
 JANUS_MODELS ?= NONE FAST ACCURATE
@@ -246,14 +249,14 @@ JANUS_S      ?= 900
 sim_janushdl: $(BFM_F) | $(LOGS)
 	@L=$(CURDIR)/$(LOGS)/sim_janushdl.log; rm -f $$L; touch $$L; for m in $(JANUS_MODELS); do \
 	  d=$(JW)/modes_$$m; rm -rf $$d; mkdir -p $$d; ( cd $$d; \
-	  timeout $(JANUS_S) $(JHDL) --top tb_modes --timescale $(TIMESCALE) --xprop merge +define+CDR_MODEL=$$m +define+BHV_RX_WORD_PHASE_RANDOM=0 -gDP_SEL=3 \
+	  timeout $(JANUS_S) $(JHDL) --top tb_modes --timescale $(TIMESCALE) $(JHDL_FLAGS) +define+CDR_MODEL=$$m +define+BHV_RX_WORD_PHASE_RANDOM=0 -gDP_SEL=3 \
 	    -f $(CURDIR)/$(BFM_F) $(CURDIR)/tb_modes.sv +comma=0 +words=modes_$$m.txt > run.out 2>&1 || true; \
 	  grep "TB_MODES" run.out | tee -a $$L || { echo "TB_MODES: $$m: no result:"; $(JANUS_ERR); } | tee -a $$L ); \
 	done
 	@L=$(CURDIR)/$(LOGS)/sim_janushdl.log; for r in $(RULES_RUNS); do \
 	  dp=$${r%%:*}; sl=$${r#*:}; sl=$${sl%%:*}; m=$${r##*:}; d=$(JW)/rules_$${dp}_$${sl}_$$m; \
 	  rm -rf $$d; mkdir -p $$d; ( cd $$d; \
-	  timeout $(JANUS_S) $(JHDL) --top tb_rules --timescale $(TIMESCALE) --xprop merge +define+CDR_MODEL=$$m -gDP=$$dp -gSLIDE=$$sl \
+	  timeout $(JANUS_S) $(JHDL) --top tb_rules --timescale $(TIMESCALE) $(JHDL_FLAGS) +define+CDR_MODEL=$$m -gDP=$$dp -gSLIDE=$$sl \
 	    -f $(CURDIR)/$(BFM_F) $(CURDIR)/tb_rules.sv > run.out 2>&1 || true; \
 	  $(RULES_GREP) run.out | sed "s/^TB_RULES: DP/TB_RULES: $$m, DP/" | tee -a $$L || \
 	    { echo "TB_RULES: $$r: no result:"; $(JANUS_ERR); } | tee -a $$L ); \
