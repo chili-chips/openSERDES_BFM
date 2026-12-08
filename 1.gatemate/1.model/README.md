@@ -110,7 +110,7 @@ The GateMate SerDes by function. DS1001, the GateMate datasheet (section 2.5), d
 
 ## Parameters
 
-The vendor model's 115, plus `SERDES_ENABLE` and `SERDES_AUTO_INIT` of `CC_SERDES`: 117. All but 🟥 are `CC_SERDES` parameters, each the reset value of the register-file field of its name (`ALIGN_*` is `RX_ALIGN_*`, `RX_RESETDONE_GATE` is `RX_RESET_DONE_GATE`). **Default**: the vendor model's, in the BFM and SYNTH alike; five differ from DS1001's register map (Table 2.61) and `CC_SERDES`: `PLL_SET_OP_LOCK`, `PLL_CI`, `PLL_CP`, `RX_CDR_CKP`, `RX_CDR_LOCK_CFG`; `RX_EI_BIAS` (4) from `CC_SERDES` (0) only ([four-way compare](../README.md#ds1001-vendor-model-bfm-and-synth-where-they-differ)). **BFM**: M modelled, R read back only, – accepted, not modelled (analog or calibration).
+The vendor model's 115, plus `SERDES_ENABLE`, `SERDES_AUTO_INIT`, `TX_AMP_EI` and `TX_AMP_RXDET` of `CC_SERDES`: 119. All but 🟥 are `CC_SERDES` parameters, each the reset value of the register-file field of its name (`ALIGN_*` is `RX_ALIGN_*`, `RX_RESETDONE_GATE` is `RX_RESET_DONE_GATE`). **Default**: the vendor model's, in the BFM and SYNTH alike; five differ from DS1001's register map (Table 2.61) and `CC_SERDES`: `PLL_SET_OP_LOCK`, `PLL_CI`, `PLL_CP`, `RX_CDR_CKP`, `RX_CDR_LOCK_CFG`; `RX_EI_BIAS` (4) from `CC_SERDES` (0) only ([four-way compare](../README.md#ds1001-vendor-model-bfm-and-synth-where-they-differ)). **BFM**: M modelled, R read back only, – accepted, not modelled (analog or calibration).
 
 - 🟥 **wrapper only**: `TX_BUFFER_ADDR_WIDTH`; the four `RX_*_OVR`, which the wrapper packs into `RX_EN_EQA_EXT_VALUE` of `CC_SERDES`.
 
@@ -191,6 +191,7 @@ The vendor model's 115, plus `SERDES_ENABLE` and `SERDES_AUTO_INIT` of `CC_SERDE
 | Parameters | Default | BFM | What |
 |---|---|---|---|
 | `TX_AMP` | 15 | – | unit current: the swing |
+| `TX_AMP_EI`, `TX_AMP_RXDET` | `TX_AMP` each | – | the swing in electrical idle and in receiver detection (SYNTH passes them to `CC_SERDES`) |
 | `TX_BRANCH_EN_PRE`, `TX_BRANCH_EN_MAIN`, `TX_BRANCH_EN_POST` | 0, `6'h3F`, 0 | – | active pre-cursor, main, post-cursor branches |
 | `TX_SEL_PRE`, `TX_SEL_POST` | 0, 0 | – | pre- and post-cursor branches used: the de-emphasis |
 | `TX_TAIL_CASCODE` | 4 | – | unit-current control voltage (keep the default) |

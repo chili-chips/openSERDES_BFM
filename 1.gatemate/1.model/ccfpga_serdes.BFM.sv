@@ -157,6 +157,8 @@ module ccfpga_serdes
     parameter logic [ 4:0] TX_BRANCH_EN_POST        = 0,                       // ... analog, not modelled
     parameter logic [ 6:0] TX_DC_ENABLE             = 63,                      // TX driver: analog, not modelled
     parameter logic [ 4:0] TX_AMP                   = 15,                      // TX swing: analog, not modelled
+    parameter logic [ 4:0] TX_AMP_EI                = TX_AMP,                  // ... in electrical idle: analog, not modelled
+    parameter logic [ 4:0] TX_AMP_RXDET             = TX_AMP,                  // ... in receiver detection: analog, not modelled
     parameter logic [ 4:0] TX_DC_OFFSET             = 0,                       // TX driver: analog, not modelled
     parameter logic [ 4:0] TX_CM_RAISE              = 0,                       // TX common mode: analog, not modelled
     parameter logic [ 4:0] TX_CM_THRESHOLD_0        = 14,                      // ... analog, not modelled

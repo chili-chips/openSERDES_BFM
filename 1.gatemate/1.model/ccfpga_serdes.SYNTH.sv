@@ -114,6 +114,8 @@ module ccfpga_serdes #(
     parameter logic [ 4:0] TX_BRANCH_EN_POST        = 0,
     parameter logic [ 6:0] TX_DC_ENABLE             = 63,
     parameter logic [ 4:0] TX_AMP                   = 15,
+    parameter logic [ 4:0] TX_AMP_EI                = TX_AMP,  // TX_AMP in electrical idle
+    parameter logic [ 4:0] TX_AMP_RXDET             = TX_AMP,  // TX_AMP in receiver detection
     parameter logic [ 4:0] TX_DC_OFFSET             = 0,
     parameter logic [ 4:0] TX_CM_RAISE              = 0,
     parameter logic [ 4:0] TX_CM_THRESHOLD_0        = 14,
@@ -391,11 +393,12 @@ module ccfpga_serdes #(
       .PLL_BISC_COR_DLY         (PLL_BISC_COR_DLY),
       .RX_EN_EQA_EXT_VALUE      ({RX_AFE_OFFSET_OVR, RX_TAPW_OVR, RX_TH_MON2_OVR, RX_TH_MON1_OVR}),
       // HM only, as the vendor model: the TX driver sets for electrical
-      // idle (_EI) and receiver detection (_RXDET) copy the main set. Unset,
+      // idle (_EI) and receiver detection (_RXDET) copy the main set, but
+      // TX_AMP_EI and TX_AMP_RXDET are parameters (default TX_AMP). Unset,
       // nextpnr gives TX_DC_ENABLE_RXDET 0 (DS1001: 63): detection off
       .TX_SEL_PRE_EI            (TX_SEL_PRE),
       .TX_SEL_POST_EI           (TX_SEL_POST),
-      .TX_AMP_EI                (TX_AMP),
+      .TX_AMP_EI                (TX_AMP_EI),
       .TX_BRANCH_EN_PRE_EI      (TX_BRANCH_EN_PRE),
       .TX_BRANCH_EN_MAIN_EI     (TX_BRANCH_EN_MAIN),
       .TX_BRANCH_EN_POST_EI     (TX_BRANCH_EN_POST),
@@ -407,7 +410,7 @@ module ccfpga_serdes #(
       .TX_CM_THRESHOLD_1_EI     (TX_CM_THRESHOLD_1),
       .TX_SEL_PRE_RXDET         (TX_SEL_PRE),
       .TX_SEL_POST_RXDET        (TX_SEL_POST),
-      .TX_AMP_RXDET             (TX_AMP),
+      .TX_AMP_RXDET             (TX_AMP_RXDET),
       .TX_BRANCH_EN_PRE_RXDET   (TX_BRANCH_EN_PRE),
       .TX_BRANCH_EN_MAIN_RXDET  (TX_BRANCH_EN_MAIN),
       .TX_BRANCH_EN_POST_RXDET  (TX_BRANCH_EN_POST),

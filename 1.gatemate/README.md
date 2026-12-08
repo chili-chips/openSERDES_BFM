@@ -241,11 +241,11 @@ DS1001 documents the HM; the other three are the `ccfpga_serdes` wrapper around 
 | | DS1001: the HM, `CC_SERDES` | vendor model | BFM (simulation) | SYNTH (chip) |
 |---|---|---|---|---|
 | Ports | 61 pins | 84: the 61, and 23 of its own | the same 84 | the same 84; the 23 unused or constant |
-| Parameters | 208 (Yosys); defaults in the register map, Table 2.59 | 115: 110 of the HM's, 5 of its own | 117: + `SERDES_ENABLE`, `SERDES_AUTO_INIT` | the same 117, with the vendor model's defaults and widths, passed to `CC_SERDES` |
+| Parameters | 208 (Yosys); defaults in the register map, Table 2.59 | 115: 110 of the HM's, 5 of its own | 119: + `SERDES_ENABLE`, `SERDES_AUTO_INIT`, `TX_AMP_EI`, `TX_AMP_RXDET` | the same 119, with the vendor model's defaults and widths, passed to `CC_SERDES` |
 
 The vendor model, the BFM and SYNTH agree on every parameter default and width.
 
-HM only, not set through the wrapper: 71 of the 208 parameters. Test mode's port overrides (`*_OVR`, 26) and their values (e.g. `RX_RESET`, `TX_POLARITY`): the vendor model has none, so 0, as `CC_SERDES`; debug, calibration and eye-measurement controls; `RX_CDR_TRANS_TH`, `SERDES_TESTMODE`. The TX driver sets for electrical idle (`*_EI`) and receiver detection (`*_RXDET`), 12 each, copy the main set (`TX_AMP` ...) in SYNTH, as the vendor model's register file does.
+HM only, not set through the wrapper: 69 of the 208 parameters. Test mode's port overrides (`*_OVR`, 26) and their values (e.g. `RX_RESET`, `TX_POLARITY`): the vendor model has none, so 0, as `CC_SERDES`; debug, calibration and eye-measurement controls; `RX_CDR_TRANS_TH`, `SERDES_TESTMODE`. The TX driver sets for electrical idle (`*_EI`) and receiver detection (`*_RXDET`), 12 each, copy the main set (`TX_AMP` ...) in SYNTH, as the vendor model's register file does; `TX_AMP_EI` and `TX_AMP_RXDET` are wrapper parameters (default `TX_AMP`): a board that fails Detect with a lower `TX_AMP` needs them at 15.
 
 **1. Defaults where the wrapper differs from `CC_SERDES`** (all others agree, wherever they exist)
 
