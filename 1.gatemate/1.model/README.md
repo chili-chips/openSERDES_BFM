@@ -108,6 +108,18 @@ The GateMate SerDes by function. DS1001, the GateMate datasheet (section 2.5), d
 | 🟥 `TX_SERIO_P_B`, `TX_SERIO_N_B` | out | – (unconnected) | serial TX pair: the BFM's serializer drives it; the chip drives its own pads |
 | 🟥 `RX_SERIO_P_B`, `RX_SERIO_N_B` | in | – | serial RX pair |
 
+**Pin timing** (a clock domain crossing check)
+
+Each input pin is checked against the clock that samples it in the hard macro. A pin that changes within a quarter period of a rising edge, but not in the edge's own time step, comes from another clock: the BFM gives a `$warning` (the first 10 of each group) and counts it in `pin_timing_errors`. A flop of the right clock changes its pin in the edge's time step (zero-delay RTL), and a falling-edge flop half a period away, so neither is flagged. A signal of another clock changes at random points of the period: a functional simulation catches it within a few changes. `+pin_timing=0` turns the check off.
+
+| Clock | Pins checked |
+|---|---|
+| `clk_core_tx_i` (`TX_CLK_I`) | `tx_data_i`, `tx_char_is_k_i`, `tx_char_dispmode_i`, `tx_char_dispval_i`, `tx_8b10b_en_i`, `tx_8b10b_bypass_i`, `tx_prbs_sel_i`, `tx_prbs_force_err_i`, `tx_polarity_i`, `tx_powerdown_n_i`, `tx_elec_idle_i`, `tx_detect_rx_i` |
+| `clk_core_rx_i` (`RX_CLK_I`) | `rx_polarity_i`, `rx_mcomma_align_i`, `rx_pcomma_align_i`, `rx_comma_detect_en_i`, `rx_slide_i`, `rx_8b10b_en_i`, `rx_8b10b_bypass_i`, `rx_prbs_sel_i`, `rx_prbs_cnt_reset_i`, `rx_en_ei_detector_i` |
+| `clk_reg_i` (`REGFILE_CLK_I`) | `regfile_we_i`, `regfile_en_i`, `regfile_addr_i`, `regfile_mask_i`, `regfile_di_i` |
+
+Not checked: the resets, `rx_powerdown_n_i` and `loopback_i` (asynchronous), the config port, and anything while `testmode_i` is high.
+
 ## Parameters
 
 The vendor model's 115, plus `SERDES_ENABLE`, `SERDES_AUTO_INIT`, `TX_AMP_EI` and `TX_AMP_RXDET` of `CC_SERDES`: 119. All but 🟥 are `CC_SERDES` parameters, each the reset value of the register-file field of its name (`ALIGN_*` is `RX_ALIGN_*`, `RX_RESETDONE_GATE` is `RX_RESET_DONE_GATE`). **Default**: the vendor model's, in the BFM and SYNTH alike; five differ from DS1001's register map (Table 2.61) and `CC_SERDES`: `PLL_SET_OP_LOCK`, `PLL_CI`, `PLL_CP`, `RX_CDR_CKP`, `RX_CDR_LOCK_CFG`; `RX_EI_BIAS` (4) from `CC_SERDES` (0) only ([four-way compare](../README.md#ds1001-vendor-model-bfm-and-synth-where-they-differ)). **BFM**: M modelled, R read back only, – accepted, not modelled (analog or calibration).

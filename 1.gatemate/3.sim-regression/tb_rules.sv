@@ -575,14 +575,16 @@ module tb_rules #(
     wait_aligned(20000.0);
     #1000ns;
     // power down: done stays
-    txpd = 1'b0;
+    @(posedge clk_tx);
+    txpd <= 1'b0;
     rxpd = 1'b0;
     #2000ns;
     rule("TX/RX_POWER_DOWN_N_I: done stays", (txdone === 1'b1) && (rxdone === 1'b1), $sformatf(
          "%b%b", txdone, rxdone));
     rule("TX_POWERDOWN_N_I low: 1/1 on the TX pins, no Z", (txp === 1'b1) && (txn === 1'b1), $sformatf(
          "%b%b", txp, txn));
-    txpd = 1'b1;
+    @(posedge clk_tx);
+    txpd <= 1'b1;
     rxpd = 1'b1;
     // near-end PCS loopback: no CDR lock wait; the line cut
     cut  = 1'b1;
@@ -733,23 +735,27 @@ module tb_rules #(
     wait_aligned(30000.0);
     rule("realigned", aligned === 1'b1, $sformatf("%b", aligned));
     // RX_COMMA_DETECT_EN_I low: RX_BYTE_IS_ALIGNED_O low
-    comma_en = 1'b0;
+    @(posedge clk_pll);
+    comma_en <= 1'b0;
     #1000ns;
     rule("RX_COMMA_DETECT_EN_I low: not aligned", aligned === 1'b0, $sformatf("%b", aligned));
-    comma_en = 1'b1;
+    @(posedge clk_pll);
+    comma_en <= 1'b1;
     wait_aligned(30000.0);
     #500ns;
     // align enables low: frozen, still aligned; a slip is not followed
-    mcomma = 1'b0;
-    pcomma = 1'b0;
+    @(posedge clk_pll);
+    mcomma <= 1'b0;
+    pcomma <= 1'b0;
     r0     = realigns;
     #500ns;
     wd = wd + UI;
     #3000ns;
     rule("RX_M/PCOMMA_ALIGN_I low: alignment frozen", (aligned === 1'b1) && (realigns == r0),
          $sformatf("aligned %b, %0d realigns", aligned, realigns - r0));
-    mcomma = 1'b1;
-    pcomma = 1'b1;
+    @(posedge clk_pll);
+    mcomma <= 1'b1;
+    pcomma <= 1'b1;
     wait_aligned(30000.0);
     #3000ns;
   endtask
@@ -758,12 +764,15 @@ module tb_rules #(
     int r0;
     // PRBS checker on: the aligner holds; 101 to 111: no checker
     r0      = realigns;
-    rx_prbs = 3'b001;
-    tx_prbs = 3'b001;
+    @(posedge clk_pll);
+    rx_prbs <= 3'b001;
+    @(posedge clk_tx);
+    tx_prbs <= 3'b001;
     #2000ns;
     rule("PRBS checker on: comma alignment holds", (realigns == r0) && (aligned === 1'b1),
          $sformatf("aligned %b, %0d realigns", aligned, realigns - r0));
-    rx_prbs = 3'b101;
+    @(posedge clk_pll);
+    rx_prbs <= 3'b101;
     #2000ns;
     begin
       int n;
@@ -774,8 +783,10 @@ module tb_rules #(
       end
       rule("RX_PRBS_SEL_I 101: no checker", n == 0, $sformatf("%0d error words", n));
     end
-    rx_prbs = 3'b000;
-    tx_prbs = 3'b000;
+    @(posedge clk_pll);
+    rx_prbs <= 3'b000;
+    @(posedge clk_tx);
+    tx_prbs <= 3'b000;
     #2000ns;
     wait_aligned(30000.0);
   endtask
@@ -799,7 +810,7 @@ module tb_rules #(
     #2000ns;
     wait_aligned(30000.0);
     @(posedge clk_pll);
-    rx_pol = 1'b1;
+    rx_pol <= 1'b1;
     seen   = -1;  // words after the flip to the first D21.5
     for (int w = 0; w < pol_lat + 2 * POL_PIPE; w++) begin
       @(posedge clk_pll);
@@ -810,7 +821,8 @@ module tb_rules #(
     end
     rule($sformatf("RX_POLARITY_I: acts %0d to %0d words later", pol_lat, pol_lat + POL_PIPE),
          (seen >= pol_lat) && (seen <= pol_lat + POL_PIPE), $sformatf("%0d words", seen));
-    rx_pol  = 1'b0;
+    @(posedge clk_pll);
+    rx_pol  <= 1'b0;
     tx_mode = 0;
     #2000ns;
     wait_aligned(30000.0);
@@ -827,25 +839,29 @@ module tb_rules #(
       rule("RX_CLK_O: a narrow pulse each word", th < 6.0 * UI, $sformatf("high %0.2f ns", th));
     end
     // electrical idle: RX_EI_EN_O, with the detector on (DS)
-    ei_det = 1'b1;
-    tx_ei  = 1'b1;
+    @(posedge clk_pll);
+    ei_det <= 1'b1;
+    @(posedge clk_tx);
+    tx_ei  <= 1'b1;
     #3000ns;
     rule("DS: TX_ELEC_IDLE_I: RX_EI_EN_O at the default RX_EI_BW_SEL", ei_o === 1'b1, $sformatf(
          "%b", ei_o));
     rule("TX_ELEC_IDLE_I: 0/0 on the TX pins, no X", (txp === 1'b0) && (txn === 1'b0), $sformatf(
          "%b%b", txp, txn));
-    tx_ei = 1'b0;
+    @(posedge clk_tx);
+    tx_ei <= 1'b0;
     #3000ns;
     rule("RX_EI_EN_O low again with data", ei_o === 1'b0, $sformatf("%b", ei_o));
-    ei_det = 1'b0;
+    @(posedge clk_pll);
+    ei_det <= 1'b0;
     // receiver detection, as the vendor model: 112 CLK_REF_I clocks plus
     // the syncs (2 core TX, 2 ref, 3 core RX clocks); DONE and PRESENT hold
     // after the request drops; the next request clears DONE
     begin
       real  td;
       logic p;
-      @(negedge clk_ref);
-      det = 1'b1;
+      @(posedge clk_tx);
+      det <= 1'b1;
       td  = now_ns();
       @(posedge det_done);
       td = now_ns() - td;
@@ -853,17 +869,50 @@ module tb_rules #(
       rule("TX_DETECT_RX_I: RX_DETECT_DONE_O after 112 CLK_REF_I clocks and the syncs",
            (td > 1140.0) && (td < 1400.0), $sformatf("%0.1f ns", td));
       rule("TX_DETECT_RX_I: a far end present (BHV_RX_PRESENT)", p === 1'b1, $sformatf("%b", p));
-      det = 1'b0;
+      @(posedge clk_tx);
+      det <= 1'b0;
       #200ns;
       rule("TX_DETECT_RX_I low: both hold", {det_done, det_present} === {1'b1, p}, $sformatf(
            "%b%b", det_done, det_present));
-      det = 1'b1;
+      @(posedge clk_tx);
+      det <= 1'b1;
       #200ns;
       rule("TX_DETECT_RX_I again: DONE clears, PRESENT holds", {det_done, det_present} === {1'b0, p},
            $sformatf("%b%b", det_done, det_present));
-      det = 1'b0;
+      @(posedge clk_tx);
+      det <= 1'b0;
       wait (det_done === 1'b1);
     end
+  endtask
+
+  // pin timing (the BFM's pin_timing_errors): RX_PRBS_CNT_RESET_I toggled
+  // on RX_CLK_I gives none; toggled from an unrelated clock (7.3 ns steps)
+  // it gives some. pt_seen: what this test caused, for the final rule
+  int pt_seen = 0;
+
+  task rules_pin_timing();
+    int e0;
+    e0 = u_serdes.pin_timing_errors;
+    repeat (16) begin
+      @(posedge clk_pll);
+      prbs_cnt_rst <= ~prbs_cnt_rst;
+    end
+    @(posedge clk_pll);
+    rule("pin timing: an RX pin launched on RX_CLK_I passes", u_serdes.pin_timing_errors == e0,
+         $sformatf("%0d violations", u_serdes.pin_timing_errors - e0));
+    $display("TB_RULES: pin timing: the next test expects pin timing warnings");
+    e0 = u_serdes.pin_timing_errors;
+    repeat (16) begin
+      #(7.3 * 1ns);
+      prbs_cnt_rst = ~prbs_cnt_rst;
+    end
+    @(posedge clk_pll);
+    pt_seen = u_serdes.pin_timing_errors - e0;
+    rule("pin timing: an RX pin from an unrelated clock is caught", pt_seen > 0, $sformatf(
+         "%0d of 16 changes", pt_seen));
+    @(posedge clk_pll);
+    prbs_cnt_rst <= 1'b0;
+    #1000ns;
   endtask
 
   //=======================================================================
@@ -891,8 +940,10 @@ module tb_rules #(
     end
     rule("16 bits: the line takes TX_DATA_I's quarters in turn", ok, $sformatf("%0d words", q.size()
          ));
-    rx_prbs = 3'b100;
-    tx_prbs = 3'b100;
+    @(posedge clk_pll);
+    rx_prbs <= 3'b100;
+    @(posedge clk_tx);
+    tx_prbs <= 3'b100;
     #5000ns;
     begin
       int n;
@@ -957,7 +1008,8 @@ module tb_rules #(
 
   task rules_slide();
     int a0, a1, d1, d2;
-    rx_8en = 1'b0;
+    @(posedge clk_pll);
+    rx_8en <= 1'b0;
     cevery = 1;
     clane  = 0;
     #3000ns;
@@ -1013,6 +1065,7 @@ module tb_rules #(
       rules_prbs();
       rules_polarity();
       rules_misc();
+      rules_pin_timing();
     end else if (SLIDE != 0) begin
       wait (rxdone === 1'b1);
       rules_slide();
@@ -1021,6 +1074,8 @@ module tb_rules #(
     end
     rule("TX pins: P/N, 0/0, or 1/1 in power down; no X or Z", n_pins_bad == 0,
          (n_pins_bad == 0) ? "0 bad" : $sformatf("%0d bad, the first %b/%b at %0.3f ns", n_pins_bad, pins_bad[1], pins_bad[0], pins_bad_t));
+    rule("pin timing: no other violation (each pin on its clock)",
+         u_serdes.pin_timing_errors == pt_seen, $sformatf("%0d", u_serdes.pin_timing_errors - pt_seen));
     $display("TB_RULES: DP %0d, SLIDE %0d: %0d rules, %0d failed: %s", DP, SLIDE, n_rules, n_bad,
              (n_bad == 0) ? "PASS" : "FAIL");
     $finish;

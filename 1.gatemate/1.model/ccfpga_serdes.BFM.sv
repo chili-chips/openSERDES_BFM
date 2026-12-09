@@ -66,6 +66,12 @@
 //   rules of DS1001 2.5.7 (a request held 4 clocks, 16 clocks between
 //   accesses) give a $warning. tb_rules checks them.
 //
+//   Pin timing: each input pin is checked against the clock that samples it
+//   in the macro (TX_CLK_I, RX_CLK_I, REGFILE_CLK_I). A change near a rising
+//   edge, but not in the edge's time step, is a signal of another clock: a
+//   clock domain crossing at the pin. It gives a $warning and counts in
+//   pin_timing_errors; +pin_timing=0 turns the check off.
+//
 //   The line: idle (electrical idle) is P = N for 20 UI; TX_ELEC_IDLE_I
 //   drives 0 on both pins, power down 1, on every simulator. Idle stops
 //   the receiver, as a lost signal would; RX_EN_EI_DETECTOR_I gates
@@ -1373,9 +1379,9 @@ module ccfpga_serdes
   bit  rx_ei_quiet = HI;  // P = N, or NONE: since rx_ei_deadline - window
   real rx_ei_deadline;
 
-  // RX_EI_EN_O, on the reference clock: idle for RX_EI_BW_SEL clocks (1 to
-  // 8), as DS1001 Table 2.43; RX_EI_BIAS = 0 turns the detector off, as
-  // the vendor model.
+  // RX_EI_EN_O, on the reference clock (DS1001 gives no clock for it): idle
+  // for RX_EI_BW_SEL clocks (1 to 8; the field: DS1001 Table 2.43);
+  // RX_EI_BIAS = 0 turns the detector off.
   int rx_ei_run;
 
   always @(posedge clk_ref_i) begin : rx_ei_out
@@ -2807,6 +2813,145 @@ module ccfpga_serdes
       rx_present_o     <= det_present_q[1];
     end
   end
+
+  //=========================================================================
+  // Pin timing: each input against the clock that samples it in the macro
+  //=========================================================================
+  // A flop of the sampling clock changes its pin in the time step of the
+  // clock edge (zero-delay RTL): always legal. A flop of the falling edge
+  // changes it half a period away: legal too. A pin that changes within
+  // PIN_WIN of a period before a rising edge (setup) or after it (hold), but
+  // not in the edge's time step, comes from another clock: a clock domain
+  // crossing at the pin. It changes at random points of the period, so a
+  // functional simulation catches it within a few changes.
+  // - TX pins, on TX_CLK_I (clk_core_tx_i): the data path, PRBS, polarity,
+  //   power down, electrical idle, receiver detection
+  // - RX control pins, on RX_CLK_I (clk_core_rx_i): polarity, comma
+  //   alignment and detection, slide, decoder, PRBS, the EI detector enable
+  // - REGFILE pins, on REGFILE_CLK_I (clk_reg_i)
+  // Not checked: the resets, RX_POWERDOWN_N_I and LOOPBACK_I (asynchronous),
+  // the config file, and anything in test mode. The setup check takes the
+  // period before the edge, so a clock that stopped and starts again gives
+  // no false hit; no check before a group's clock has risen twice.
+  // One process per group, woken by its clock or a pin: it keeps its own
+  // state (no variable shared between processes, no race). A violation
+  // gives a $warning (the first 10 of a group) and counts in
+  // pin_timing_errors; +pin_timing=0 turns the check off.
+  localparam real PIN_WIN = 0.25;  // of the period, each side of a rising edge
+  localparam int PT_W = 105;  // the widest group, TX
+
+  function automatic bit pt_enabled();
+    int v;
+    v = 1;
+    void'($value$plusargs("pin_timing=%d", v));
+    return v != 0;
+  endfunction
+
+  // a wake-up of a group: clk_q and pins_q, its clock and pins last seen;
+  // edge_t its last rising edge (ns, < 0 none yet), per the period that
+  // ended there (0: not known), hold the hold window after it (0: none),
+  // chg_t its last change (< 0: none yet). A rising edge checks setup
+  // against the period that just ended (a clock that stopped gives a long
+  // one: no false hit), then sets the hold window from the shorter of the
+  // last two periods (a clock that slows down: a miss, never a false hit).
+  // A pin change checks hold. An edge and a change in one time step are
+  // legal, in either order.
+  task automatic pt_step(input string grp, input string clk_name, input logic clk,
+                         input logic [PT_W-1:0] pins, input bit on, inout logic clk_q,
+                         inout logic [PT_W-1:0] pins_q, inout real edge_t, inout real per,
+                         inout real hold, inout real chg_t, inout int errors);
+    real t, p, d, pp;
+    string side;
+    t    = now_ns();
+    side = "";
+    if ((clk === 1'b1) && (clk_q !== 1'b1)) begin
+      p = (edge_t >= 0.0) ? t - edge_t : 0.0;
+      if ((per > 0.0) && (p > 0.0) && (chg_t > edge_t) && (chg_t < t) &&
+          ((t - chg_t) < PIN_WIN * p)) begin
+        side = "before";
+        d    = t - chg_t;
+        pp   = p;
+      end
+      hold   = ((per > 0.0) && (p > 0.0)) ? PIN_WIN * ((p < per) ? p : per) : 0.0;
+      per    = p;
+      edge_t = t;
+    end
+    clk_q = clk;
+    if (pins !== pins_q) begin
+      if ((hold > 0.0) && (t > edge_t) && ((t - edge_t) < hold)) begin
+        side = "after";
+        d    = t - edge_t;
+        pp   = hold / PIN_WIN;
+      end
+      pins_q = pins;
+      chg_t  = t;
+    end
+    if (on && (side != "")) begin
+      errors++;
+      if (errors <= 10) begin
+        $warning("pin timing: %0s changed %0.3f ns (%0.0f%% of a period) %0s a rising edge of %0s, at %0.3f ns: a signal of another clock?",
+                 grp, d, 100.0 * d / pp, side, clk_name, t);
+      end
+      if (errors == 10) begin
+        $warning("pin timing: no more warnings for %0s; pin_timing_errors keeps counting", grp);
+      end
+    end
+  endtask
+
+  wire [PT_W-1:0] pt_tx_pins = {
+    tx_data_i, tx_char_is_k_i, tx_char_dispmode_i, tx_char_dispval_i, tx_8b10b_bypass_i,
+    tx_8b10b_en_i, tx_prbs_sel_i, tx_prbs_force_err_i, tx_polarity_i, tx_powerdown_n_i,
+    tx_elec_idle_i, tx_detect_rx_i
+  };
+  wire [PT_W-1:0] pt_rx_pins = PT_W'({
+    rx_polarity_i, rx_mcomma_align_i, rx_pcomma_align_i, rx_comma_detect_en_i, rx_slide_i,
+    rx_8b10b_en_i, rx_8b10b_bypass_i, rx_prbs_sel_i, rx_prbs_cnt_reset_i, rx_en_ei_detector_i
+  });
+  wire [PT_W-1:0] pt_reg_pins = PT_W'({
+    regfile_we_i, regfile_en_i, regfile_addr_i, regfile_mask_i, regfile_di_i
+  });
+
+  // each group's state, written by its process only
+  logic            pt_tx_clk = 1'bx, pt_rx_clk = 1'bx, pt_reg_clk = 1'bx;
+  logic [PT_W-1:0] pt_tx_q = 'x, pt_rx_q = 'x, pt_reg_q = 'x;
+  real pt_tx_edge = -1.0, pt_rx_edge = -1.0, pt_reg_edge = -1.0;
+  real pt_tx_per = 0.0, pt_rx_per = 0.0, pt_reg_per = 0.0;
+  real pt_tx_hold = 0.0, pt_rx_hold = 0.0, pt_reg_hold = 0.0;
+  real pt_tx_chg = -1.0, pt_rx_chg = -1.0, pt_reg_chg = -1.0;
+  int pt_tx_err = 0, pt_rx_err = 0, pt_reg_err = 0;
+  bit pt_tx_on, pt_rx_on, pt_reg_on;
+
+  int pin_timing_errors;
+  assign pin_timing_errors = pt_tx_err + pt_rx_err + pt_reg_err;
+
+  initial begin : pt_tx_chk
+    pt_tx_on = pt_enabled();
+    forever begin
+      pt_step("a TX pin", "TX_CLK_I", clk_core_tx_i, pt_tx_pins, pt_tx_on && (testmode_i !== 1'b1),
+              pt_tx_clk, pt_tx_q, pt_tx_edge, pt_tx_per, pt_tx_hold, pt_tx_chg, pt_tx_err);
+      @(clk_core_tx_i or pt_tx_pins);
+    end
+  end : pt_tx_chk
+
+  initial begin : pt_rx_chk
+    pt_rx_on = pt_enabled();
+    forever begin
+      pt_step("an RX control pin", "RX_CLK_I", clk_core_rx_i, pt_rx_pins,
+              pt_rx_on && (testmode_i !== 1'b1), pt_rx_clk, pt_rx_q, pt_rx_edge, pt_rx_per,
+              pt_rx_hold, pt_rx_chg, pt_rx_err);
+      @(clk_core_rx_i or pt_rx_pins);
+    end
+  end : pt_rx_chk
+
+  initial begin : pt_reg_chk
+    pt_reg_on = pt_enabled();
+    forever begin
+      pt_step("a REGFILE pin", "REGFILE_CLK_I", clk_reg_i, pt_reg_pins,
+              pt_reg_on && (testmode_i !== 1'b1), pt_reg_clk, pt_reg_q, pt_reg_edge, pt_reg_per,
+              pt_reg_hold, pt_reg_chg, pt_reg_err);
+      @(clk_reg_i or pt_reg_pins);
+    end
+  end : pt_reg_chk
 
   // a continuous assignment: an initial plus an always could miss a change
   // at time 0 (the always not waiting yet)
