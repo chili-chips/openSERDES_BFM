@@ -1468,8 +1468,8 @@ module ccfpga_serdes
   //   else RX_BYTE_IS_ALIGNED_O, locked;
   // - locked: a comma off the boundary starts the hunt over
   //   (RX_BYTE_REALIGN_O); a comma in another lane is not corrected.
-  // RX_MCOMMA/PCOMMA_ALIGN_I both low, or the PRBS checker on, freeze the
-  // alignment; RX_COMMA_DETECT_EN_I low ends it. Decoded data holds until
+  // RX_MCOMMA/PCOMMA_ALIGN_I (each through its synchronizer, below) both
+  // low, or the PRBS checker on, freeze the alignment; RX_COMMA_DETECT_EN_I low ends it. Decoded data holds until
   // locked, and in slide mode: bypass the decoder there.
   // Slide mode (RX_SLIDE_MODE != 0, RX_COMMA_DETECT_EN_I high): no
   // automatic alignment. An RX_SLIDE_I strobe drops a symbol (bit 1), and
@@ -1495,6 +1495,42 @@ module ccfpga_serdes
   bit [7:0] rx_m_lanes;         // ... the lanes of those on it
   bit [7:0] rx_p_lanes;
   bit       rx_slide_req;       // an RX_SLIDE_I strobe waits
+
+  // RX_MCOMMA_ALIGN_I and RX_PCOMMA_ALIGN_I reach the aligner each on its
+  // own path: a port flop of CLK_CORE_RX_I, then 2 flops of the recovered
+  // clock (a word each here). The first of the 2 takes a port flop that
+  // changed since the last word, or keeps the old value a word longer, at
+  // random and for each pin on its own (+serdes_comma_sync_skew=0: always
+  // takes it). So a design that drives both from one flop sees, for a word,
+  // one enable on and the other still off; and the aligner follows a pin 3
+  // to 4 words late. (+serdes_comma_sync_skew: our name, like
+  // +serdes_rx_pol_lat.)
+  bit       rx_m_port, rx_p_port;  // the port flops
+  bit [1:0] rx_m_sync, rx_p_sync;  // the recovered-clock flops, [1] to the aligner
+  bit       rx_sync_skew = TRUE;
+
+  initial begin : rx_comma_sync_cfg
+    int v;
+    v = 1;
+    void'($value$plusargs("serdes_comma_sync_skew=%d", v));
+    rx_sync_skew = (v != 0);
+  end
+
+  always @(posedge clk_core_rx_i or negedge rx_pcs_rst_n) begin : rx_comma_port
+    if (!rx_pcs_rst_n) begin
+      rx_m_port <= LO;
+      rx_p_port <= LO;
+    end
+    else begin
+      rx_m_port <= rx_mcomma_align_i;
+      rx_p_port <= rx_pcomma_align_i;
+    end
+  end
+
+  // the first synchronizer flop: the port flop, or, on a change, maybe its old value
+  function automatic bit rx_sync_take(bit port, bit first);
+    return (rx_sync_skew && (port != first) && ($urandom_range(1) != 0)) ? first : port;
+  endfunction
 
   //-------------------------------------------------------------------------
   // PRBS checker (DS1001 Table 2.52), a word at a time: once a word not 0
@@ -1662,8 +1698,10 @@ module ccfpga_serdes
   task automatic rx_word_end();
     rx_raw_t w;
     bit      m_en, p_en, open;
-    m_en   = rx_mcomma_align_i && !rx_prbs_on();
-    p_en   = rx_pcomma_align_i && !rx_prbs_on();
+    rx_m_sync = {rx_m_sync[0], rx_sync_take(rx_m_port, rx_m_sync[0])};
+    rx_p_sync = {rx_p_sync[0], rx_sync_take(rx_p_port, rx_p_sync[0])};
+    m_en   = rx_m_sync[1] && !rx_prbs_on();
+    p_en   = rx_p_sync[1] && !rx_prbs_on();
     open   = !rx_comma_detect_en_i || (rx_al_mode == AL_LOCK) || ((rx_al_mode == AL_OFF) && rx_aligned);
     w.pass = open || (rx_al_mode == AL_MANUAL);
     w.open = open;
@@ -1788,6 +1826,8 @@ module ccfpga_serdes
     rx_aligned      = LO;
     rx_al_mode      = AL_OFF;
     rx_al_cnt       = 0;
+    rx_m_sync       = 2'b00;
+    rx_p_sync       = 2'b00;
     rx_drop_sym     = FALSE;
     rx_prbs_err_cnt = 0;
     rx_prbs_reset();
@@ -1816,19 +1856,24 @@ module ccfpga_serdes
   // RX_BYTE_IS_ALIGNED_O, RX_BYTE_REALIGN_O (a clock per move) and
   // RX_PRBS_ERR_O (a clock with an error since the clock before), on
   // CLK_CORE_RX_I. RX_BYTE_IS_ALIGNED_O tells of the aligner: it leads the
-  // aligned data out by the RX buffer and BHV_RX_PIPE_STAGES.
-  int rx_realign_seen, rx_prbs_err_seen;  // the counts at the last clock
+  // aligned data out by the RX buffer and BHV_RX_PIPE_STAGES. It crosses
+  // from the recovered clock through 2 synchronizer flops of CLK_CORE_RX_I
+  // before its port flop: 3 clocks.
+  int       rx_realign_seen, rx_prbs_err_seen;  // the counts at the last clock
+  bit [1:0] rx_aligned_s;                       // the synchronizer
 
   always @(posedge clk_core_rx_i or negedge rx_pcs_rst_n) begin : rx_status
     if (!rx_pcs_rst_n) begin
       rx_realign_seen       = rx_realign_q;
       rx_prbs_err_seen      = rx_prbs_err_q;
+      rx_aligned_s         <= 2'b00;
       rx_byte_is_aligned_o <= LO;
       rx_byte_realign_o    <= LO;
       rx_prbs_err_o        <= LO;
     end
     else begin
-      rx_byte_is_aligned_o <= rx_aligned_q;
+      rx_aligned_s         <= {rx_aligned_s[0], rx_aligned_q};
+      rx_byte_is_aligned_o <= rx_aligned_s[1];
       rx_byte_realign_o    <= (rx_realign_q != rx_realign_seen);
       rx_prbs_err_o        <= (rx_prbs_err_q != rx_prbs_err_seen);
       rx_realign_seen       = rx_realign_q;
