@@ -12,8 +12,11 @@
 #   make sim_rules   the BFM's rules (tb_rules, at the ports), Verilator
 #   make sim_ppm     two BFMs a frequency offset apart (tb_ppm), Verilator, ACCURATE:
 #                    the recovered clock holds the data; a local clock overruns the RX buffer
+#   make sim_ssc     a spread-spectrum REFCLK (tb_ssc), Verilator, ACCURATE: the ADPLL
+#                    loop (+serdes_pll_loop) tracks it with PLL_CI 4, not with 1
 #   make sim_icarus  tb_modes in Icarus: each CDR_MODEL at 16, 32 and 64 bits,
-#                    ALIGN_COMMA_WORD 01 (even lane) and 11 (lane 0 or 4); then tb_rules
+#                    ALIGN_COMMA_WORD 01 (even lane) and 11 (lane 0 or 4); then tb_rules,
+#                    tb_ppm and tb_ssc, short
 #   make sim_xsim    Vivado XSIM: tb_modes at 64 bits, each CDR_MODEL; then tb_rules
 #   make sim_janushdl  JanusHDL (jhdl): the same runs as sim_xsim
 #   make formal     the 8b/10b proofs (../2.formal/run-formal.sh)
@@ -69,7 +72,7 @@ RAND_ON   = $(if $(filter off,$(SEED)),,+verilator+rand+reset+2)
 SEED_ARGS = $(if $(RAND_ON),$(RAND_ON) +verilator+seed+$(SEED))
 ICARUS_TS := $(IW)/timescale.cf
 
-.PHONY: all sim_modes sim_rules sim_ppm sim_icarus sim_xsim sim_janushdl formal waves lint sanity regression clean FORCE
+.PHONY: all sim_modes sim_rules sim_ppm sim_ssc sim_icarus sim_xsim sim_janushdl formal waves lint sanity regression clean FORCE
 
 all: sim_icarus sim_modes formal
 
@@ -164,6 +167,26 @@ sim_ppm: $(BFM_F) | $(VW) $(LOGS)
 	done
 	@test $$(grep -c "^TB_PPM: .*: PASS" $(LOGS)/sim_ppm.log) -eq $(words $(PPM_RUNS))
 
+# A spread-spectrum REFCLK (tb_ssc, ../1.model/ssc_refclk.sv), common clock,
+# Verilator, ACCURATE: A sends, two receivers with PLL_CI 1 and 4 take it
+# on their own PLL clocks. SSC off with the ADPLL loop: both pass; 5000 ppm
+# at 31.5 kHz on the ideal PLL: both pass; the same on the loop: CI 4
+# passes, CI 1 must fail (openCologne-PCIE #82). Runs: ssc_ppm:loop:must_fail
+SSC_RUNS ?= 0:1:-1 5000:0:-1 5000:1:1
+SSC_US   ?= 200
+SSC_VLT  := verilator --binary --assert --timing --timescale $(TIMESCALE) -Wall -Wno-DECLFILENAME -Wno-UNUSEDSIGNAL \
+            -Wno-PINCONNECTEMPTY --top-module tb_ssc $(MODEL)/ccfpga_serdes.vlt
+
+sim_ssc: $(BFM_F) | $(VW) $(LOGS)
+	@echo "SEED=$(SEED)"
+	@$(SSC_VLT) -Mdir $(VW)/ssc +define+CDR_MODEL=ACCURATE -f $(BFM_F) $(MODEL)/ssc_refclk.sv tb_ssc.sv > /dev/null
+	@: > $(LOGS)/sim_ssc.log; for r in $(SSC_RUNS); do \
+	  p=$${r%%:*}; l=$${r#*:}; l=$${l%%:*}; f=$${r##*:}; \
+	  $(VW)/ssc/Vtb_ssc $(SEED_ARGS) +ssc_ppm=$$p +serdes_pll_loop=$$l +must_fail=$$f +run_us=$(SSC_US) \
+	    | grep "TB_SSC" | tee -a $(LOGS)/sim_ssc.log; \
+	done
+	@test $$(grep -c "^TB_SSC: .*: PASS" $(LOGS)/sim_ssc.log) -eq $$(( 2 * $(words $(SSC_RUNS)) ))
+
 # Verilator resolves names after the whole module is read, so a name used
 # before its declaration passes, even with -Wall. Icarus (and the LRM)
 # stop on it. Icarus has no `unique case` checks: its "sorry" notes on them
@@ -174,6 +197,8 @@ ICARUS_MODELS ?= NONE FAST ACCURATE
 ICARUS_RUNS   ?= 0:1:0 1:3:0 1:1:1 3:0:0 3:3:3
 # tb_ppm in Icarus: ppm:rxclk:run_us, short (ACCURATE is slow there)
 ICARUS_PPM    ?= -90:rec:100 -1000:local:100
+# tb_ssc in Icarus: ssc_ppm:loop:must_fail, 60 us (CI 1 slips within it)
+ICARUS_SSC    ?= 5000:1:1
 
 sim_icarus: $(ICARUS_TS) $(BFM_F) | $(IW) $(LOGS)
 	@L=$(LOGS)/sim_icarus.log; rm -f $$L; for m in $(ICARUS_MODELS); do for r in $(ICARUS_RUNS); do \
@@ -198,9 +223,16 @@ sim_icarus: $(ICARUS_TS) $(BFM_F) | $(IW) $(LOGS)
 	  p=$${r%%:*}; c=$${r#*:}; c=$${c%%:*}; us=$${r##*:}; \
 	  vvp -N $(IW)/ppm.vvp +ppm=$$p +rxclk=$$c +run_us=$$us | grep "TB_PPM" | tee -a $(LOGS)/sim_icarus.log; \
 	done
+	@iverilog -g2012 -c $(ICARUS_TS) -c $(BFM_F) -DCDR_MODEL=ACCURATE -o $(IW)/ssc.vvp $(MODEL)/ssc_refclk.sv tb_ssc.sv 2>&1 \
+	  | { grep -v "sorry: Case unique" || true; }
+	@for r in $(ICARUS_SSC); do \
+	  p=$${r%%:*}; l=$${r#*:}; l=$${l%%:*}; f=$${r##*:}; \
+	  vvp -N $(IW)/ssc.vvp +ssc_ppm=$$p +serdes_pll_loop=$$l +must_fail=$$f +run_us=60 | grep "TB_SSC" | tee -a $(LOGS)/sim_icarus.log; \
+	done
 	@test $$(grep -c "^TB_MODES: .*: PASS$$" $(LOGS)/sim_icarus.log) -eq $(words $(foreach m,$(ICARUS_MODELS),$(ICARUS_RUNS)))
 	@test $$(grep -c "^TB_RULES: .*: PASS$$" $(LOGS)/sim_icarus.log) -eq $(words $(RULES_RUNS))
 	@test $$(grep -c "^TB_PPM: .*: PASS" $(LOGS)/sim_icarus.log) -eq $(words $(ICARUS_PPM))
+	@test $$(grep -c "^TB_SSC: .*: PASS" $(LOGS)/sim_icarus.log) -eq $$(( 2 * $(words $(ICARUS_SSC)) ))
 
 # Vivado XSIM: tb_modes at 64 bits, comma in lane 0, each CDR_MODEL; then
 # tb_rules. xvlog, xelab and xsim write in the current directory: each run
@@ -302,7 +334,7 @@ waves: $(ICARUS_TS) $(BFM_F) | $(LOGS)
 
 # Verible on both model lists and the test benches (lint.verible: our rule set)
 VERIBLE_LINT ?= verible-verilog-lint
-LINT_TB      := tb_modes.sv tb_rules.sv tb_ppm.sv
+LINT_TB      := tb_modes.sv tb_rules.sv tb_ppm.sv tb_ssc.sv $(MODEL)/ssc_refclk.sv
 
 lint: $(BFM_F) $(SYNTH_F)
 	@s="$$(cat $(BFM_F) $(SYNTH_F)) $(LINT_TB)"; \

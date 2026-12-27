@@ -47,13 +47,14 @@ Open-source simulation models (bus functional models, BFMs) of SerDes hard macro
 
 A behavioural model of the SerDes of CologneChip's [GateMate FPGA](https://colognechip.com/programmable-logic/gatemate/), the `CC_SERDES` hard macro, made from CologneChip's datasheet DS1001 and their simulation model. It takes the module name, ports and parameters of their simulation model, `ccfpga_serdes`, so it drops in for it. `ccfpga_serdes.SYNTH.sv` puts `CC_SERDES` behind the same ports for the chip: the file list picks one.
 
-Three levels of serial line and receiver (`CDR_MODEL`: `NONE`, `FAST`, `ACCURATE`), 8b/10b, PRBS, comma alignment, RX buffer with clock correction, reset sequencers, register file, PLL, electrical idle, receiver detection, loopback. Details, settings and where it differs from DS1001: [1.gatemate](1.gatemate/README.md).
+Three levels of serial line and receiver (`CDR_MODEL`: `NONE`, `FAST`, `ACCURATE`), 8b/10b, PRBS, comma alignment, RX buffer with clock correction, reset sequencers, register file, PLL (with an optional ADPLL loop for a spread-spectrum REFCLK), electrical idle, receiver detection, loopback. Details, settings and where it differs from DS1001: [1.gatemate](1.gatemate/README.md).
 
 ### Self-test
 
 ```sh
 cd 1.gatemate/3.sim-regression
 make sim_modes    # Verilator: the CDR_MODELs against each other, PRBS, registers, then tb_rules
+make sim_ssc      # Verilator: a spread-spectrum REFCLK, the ADPLL loop with PLL_CI 1 and 4
 make sim_icarus   # Icarus: tb_modes and tb_rules, each CDR_MODEL
 make sim_xsim     # Vivado XSIM: tb_modes at 64 bits, each CDR_MODEL, then tb_rules
 make sim_janushdl # JanusHDL: as sim_xsim

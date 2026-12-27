@@ -44,6 +44,7 @@
 //   HI, LO        logic levels; TRUE, FALSE flags
 //   CDR_MODEL     NONE, FAST or ACCURATE, one for every BFM
 //   BHV_*         the BFM's own settings, e.g. the random RX word phase
+//   ssc_profile_t the spread-spectrum profile of ssc_refclk.sv
 //   cdr_none_*    CDR_MODEL = NONE: the words between BFMs, by TX
 //   enc8b10b()    8b/10b encoder: {rd_out, abcdei fghj} from data, K flag
 //                 and running disparity in
@@ -100,6 +101,21 @@ package ccfpga_serdes_pkg;
   localparam int  BHV_CDR_LOCK_EDGES    = 32;     // line edges to CDR lock
   localparam bit  BHV_VERBOSE           = 0;      // debug prints
   localparam int  BHV_RX_PIPE_STAGES    = 3;      // RX output delay, in clocks
+
+  // The ADPLL loop (+serdes_pll_loop=1; off: the PLL follows its reference
+  // at once). A bang-bang phase detector at every CLK_REF_I rise, a PI
+  // filter, a DCO. Gains per LSB of PLL_CI and PLL_CP, as relative DCO
+  // frequency: DS1001 gives no scale. The CI LSB is fitted to openCologne-
+  // PCIE #82 (CI 1 fails a 5000 ppm, 31.5 kHz SSC REFCLK, CI 4 tracks it);
+  // the CP LSB is a guess (3.2 ps of phase a reference clock at CP 80)
+  localparam real BHV_PLL_KI_PPM = 1.5;  // integral step, ppm per CI LSB
+  localparam real BHV_PLL_KP_PPM = 4.0;  // proportional, ppm per CP LSB
+
+  // ssc_refclk.sv: the spread-spectrum profile
+  typedef enum int {
+    SSC_TRIANGLE,
+    SSC_SINE
+  } ssc_profile_t;
 
   // Defaults of SERDES_ENABLE and SERDES_AUTO_INIT, the two BFM parameters
   // the vendor model does not have. They are CC_SERDES parameters: the

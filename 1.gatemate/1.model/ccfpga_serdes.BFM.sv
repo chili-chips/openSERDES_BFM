@@ -56,6 +56,8 @@
 //   calibration, eye monitor, debug. A value the datasheet doesn't allow,
 //   or the BFM doesn't model, stops the simulation (param_check), and so
 //   does a bad PLL_CFG1 or RX_BUF_CFG written at run time, when it applies.
+//   PLL_CI and PLL_CP set the ADPLL loop, which is off unless
+//   +serdes_pll_loop=1 (a spread-spectrum REFCLK: ssc_refclk.sv).
 //   ALIGN_COMMA_WORD is RX_ALIGN_COMMA_WORD of CC_SERDES; the other names
 //   are the same.
 //
@@ -194,8 +196,8 @@ module ccfpga_serdes
     parameter logic [ 5:0] PLL_FCNTRL               = 58,                      // word clock divider M1 (DS1001 Table 2.17)
     parameter logic [ 5:0] PLL_MAIN_DIVSEL          = 27,                      // N1, N2, N3: the line rate
     parameter logic [ 1:0] PLL_OUT_DIVSEL           = 0,                       // M3: line rate / 1, 2 or 4
-    parameter logic [ 4:0] PLL_CI                   = 1,                       // PLL loop: analog, not modelled
-    parameter logic [ 9:0] PLL_CP                   = 60,                      // ... analog, not modelled
+    parameter logic [ 4:0] PLL_CI                   = 1,                       // PLL loop: integral, +serdes_pll_loop=1 only
+    parameter logic [ 9:0] PLL_CP                   = 60,                      // ... proportional, +serdes_pll_loop=1 only
     parameter logic [ 3:0] PLL_AO                   = 0,                       // ... analog, not modelled
     parameter logic [ 2:0] PLL_SCAP                 = 0,                       // ... analog, not modelled
     parameter int          PLL_SCAP_AUTO_CAL        = 1,                       // ... analog, not modelled
@@ -669,13 +671,16 @@ module ccfpga_serdes
   // line: N = 20, M3 = 1 (4 Gb/s from 100 MHz); PLL_CLK_O still takes M3
   // from PLL_OUT_DIVSEL (DS1001 Table 2.18 says no more). PLL_REF_BYPASS
   // (PLL_CFG0[9]): PLL_CLK_O = f_ref / (M3 * M4), from the PLL on, before
-  // the lock.
+  // the lock. The rates follow dco_period: the reference period at once,
+  // or with +serdes_pll_loop=1 what the ADPLL loop makes of it (below).
   //#########################################################################
   real ui;           // the line UI
   real core_period;  // the recovered RX clock: a word of RX_BYTES symbols
   real pll_period;   // PLL_CLK_O
   real ref_period = (BHV_REF_CLK_MHZ > 0.0) ? (1000.0 / BHV_REF_CLK_MHZ) : 10.0;
+  real dco_period = (BHV_REF_CLK_MHZ > 0.0) ? (1000.0 / BHV_REF_CLK_MHZ) : 10.0;  // ref_period, as the PLL makes it
   bit  ref_seen = (BHV_REF_CLK_MHZ > 0.0);
+  bit  pll_loop_run;             // the loop owns dco_period
 
   // now, in ns at any time unit: a time literal takes the module's unit
   function automatic real now_ns();
@@ -692,12 +697,15 @@ module ccfpga_serdes
       ref_period = now_ns() - last;
       ref_seen   = TRUE;
       last       = now_ns();
+      if (!pll_loop_run) begin
+        dco_period = ref_period;
+      end
     end
   end
 
   // The dividers from PLL_CFG1, and the periods; a 0.4 ns UI (Gen1) until
   // the reference period is known
-  always @(csr.pll_cfg1 or csr.pll_cfg0 or ref_seen or ref_period) begin : pll_rates
+  always @(csr.pll_cfg1 or csr.pll_cfg0 or ref_seen or ref_period or dco_period) begin : pll_rates
     int  n1, n2, n3, m3;
     real m4;
     n1 = csr.pll_cfg1[8] ? 2 : 1;  // MAIN_DIVSEL[2]
@@ -725,7 +733,7 @@ module ccfpga_serdes
       n2 = 4;
       n3 = 5;
     end
-    ui = (ref_seen && (ref_period > 0.0)) ? ref_period / (2.0 * n1 * n2 * n3) : 0.4;
+    ui = (ref_seen && (dco_period > 0.0)) ? dco_period / (2.0 * n1 * n2 * n3) : 0.4;
     // DS1001 Eq. 2.2, 2.3: the bit rate clock is 2 UI; M1 from FCNTRL,
     // M4 = 2 for the 64-bit datapath
     pll_period = ui * 2.0 * (pll_m1_x4(csr.pll_cfg1[5:0]) / 4.0) * m4;
@@ -767,6 +775,79 @@ module ccfpga_serdes
       end
       wait (!pll_enabled);
       pll_locked = LO;
+    end
+  end
+
+  //-------------------------------------------------------------------------
+  // The ADPLL loop: +serdes_pll_loop=1 (run time, every instance). Off, the
+  // PLL takes each reference period at once, an ideal PLL. On, from the
+  // lock, at each CLK_REF_I rise: a bang-bang phase-frequency detector
+  // (DCO edge early or late; as a PFD, it keeps its sign past a whole
+  // period), then a PI filter. The integral steps CI x BHV_PLL_KI_PPM, the
+  // proportional path adds CP x BHV_PLL_KP_PPM; the sum sets the DCO. So
+  // the integral follows a frequency ramp of one step a clock at most: a
+  // steeper SSC ramp leaves the DCO behind, and its phase swings off. The
+  // DCO starts at the lock time's mean reference period, in phase (the
+  // fast lock-in). Not modelled: lock loss, PLL_FILTER_SHIFT, BISC (CP as
+  // set). For the bench and the waves:
+  //   pll_phase_err  ns the DCO edge is after the reference edge
+  //   pll_slips      cycle slips since the lock: the phase error passed
+  //                  another whole reference period (the PFD's range)
+  //-------------------------------------------------------------------------
+  int  pll_loop = 0;
+  real pll_phase_err;
+  int  pll_slips;
+
+  initial begin : pll_loop_filter
+    real p0, fb_t, x, integ, y, t0, ki, kp;
+    int  n, cyc, d;
+    pll_loop_run = FALSE;
+    void'($value$plusargs("serdes_pll_loop=%d", pll_loop));
+    ki = int'(PLL_CI) * BHV_PLL_KI_PPM * 1.0e-6;
+    kp = int'(PLL_CP) * BHV_PLL_KP_PPM * 1.0e-6;
+    if (pll_loop != 0) begin
+      $display("%m: ADPLL loop on (+serdes_pll_loop): PLL_CI %0d, PLL_CP %0d, %.1f and %.0f ppm", PLL_CI, PLL_CP,
+               ki * 1.0e6, kp * 1.0e6);
+      forever begin
+        pll_loop_run = FALSE;
+        dco_period   = ref_period;
+        wait (pll_enabled);
+        @(posedge clk_ref_i or negedge pll_enabled);
+        t0 = now_ns();
+        wait (pll_locked || !pll_enabled);  // pll_locked rises on a CLK_REF_I rise
+        if (pll_locked) begin
+          n             = int'($floor((now_ns() - t0) / ref_period + 0.5));
+          p0            = (n > 0) ? (now_ns() - t0) / n : ref_period;
+          fb_t          = now_ns();
+          integ         = 0.0;
+          cyc           = 0;
+          pll_slips     = 0;
+          pll_phase_err = 0.0;
+          dco_period    = p0;
+          pll_loop_run  = TRUE;
+          while (pll_locked) begin
+            @(posedge clk_ref_i or negedge pll_locked);
+            if (pll_locked) begin
+              fb_t = fb_t + dco_period;
+              x    = (fb_t - now_ns()) / p0;  // + late, in reference periods
+              n    = (x < 0.0) ? -int'($floor(-x)) : int'($floor(x));  // whole periods
+              if ((n > cyc && n > 0) || (n < cyc && n < 0)) begin
+                pll_slips++;
+                if (pll_slips == 1) begin
+                  $warning("%m: PLL cycle slip: the DCO does not follow CLK_REF_I (PLL_CI %0d); pll_slips counts",
+                           PLL_CI);
+                end
+              end
+              cyc           = n;
+              d             = (x > 0.0) ? 1 : -1;
+              integ         = integ + d * ki;
+              y             = integ + d * kp;
+              dco_period    = p0 / (1.0 + y);
+              pll_phase_err = x * p0;
+            end
+          end
+        end
+      end
     end
   end
 

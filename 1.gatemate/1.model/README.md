@@ -139,7 +139,7 @@ The vendor model's 115, plus `SERDES_ENABLE`, `SERDES_AUTO_INIT`, `TX_AMP_EI` an
 | `PLL_REF_SEL`, `PLL_REF_RTERM` | 0, 1 | M | reference clock: 0 single-ended, 1 LVDS; its termination |
 | `PLL_SET_OP_LOCK`, `PLL_ENFORCE_LOCK`, `PLL_DISABLE_LOCK` | 1, 0, 0 | R | force the locked bit: to 1 in OP mode, overwrite it, to 0 |
 | `PLL_LOCK_WINDOW`, `PLL_FAST_LOCK`, `PLL_SYNC_BYPASS`, `PLL_PFD_SELECT` | 1, 1, 0, 0 | R | lock window (1 short), fast lock-in by binary search, no lock-in phase sync, PFD synchroniser |
-| `PLL_CI`, `PLL_CP`, `PLL_FILTER_SHIFT` | 1, 60, 2 | – | loop filter: integral and proportional coefficients; their left shift while unlocked |
+| `PLL_CI`, `PLL_CP`, `PLL_FILTER_SHIFT` | 1, 60, 2 | –, M with `+serdes_pll_loop=1` (not the shift) | loop filter: integral and proportional coefficients; their left shift while unlocked ([spread-spectrum REFCLK](../README.md#spread-spectrum-refclk)) |
 | `PLL_SAR_LIMIT`, `PLL_OPEN_LOOP`, `PLL_FT` | 2, 0, 512 | – | fast lock-in limit; open-loop mode and its fine tune |
 | `PLL_AO`, `PLL_SCAP`, `PLL_SCAP_AUTO_CAL` | 0, 0, 1 | – | coarse tune: PMOS and capacitor switches, capacitor auto tune |
 | `PLL_BISC_MODE` | 4 | – | built-in self calibration of CP: bit 0 on; mode A or B (B preferred) |

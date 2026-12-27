@@ -45,6 +45,8 @@ It was developed in [openCologne](https://github.com/chili-chips/openCologne) (7
 | [`3.sim-regression/tb_modes.sv`](3.sim-regression/tb_modes.sv) | one model looped back: the three `CDR_MODEL`s against each other, PRBS, decode table, registers |
 | [`3.sim-regression/tb_rules.sv`](3.sim-regression/tb_rules.sv) | the model's behaviour at its ports, rule by rule, where DS1001 is silent |
 | [`3.sim-regression/tb_ppm.sv`](3.sim-regression/tb_ppm.sv) | two models a frequency offset apart: the recovered clock against a local one |
+| [`3.sim-regression/tb_ssc.sv`](3.sim-regression/tb_ssc.sv) | a spread-spectrum REFCLK, common clock: the ADPLL loop with `PLL_CI` 1 and 4 |
+| [`1.model/ssc_refclk.sv`](1.model/ssc_refclk.sv) | a reference clock for test benches, spread spectrum optional; not in `bfm.filelist` |
 | [`1.model/ccfpga_serdes.vlt`](1.model/ccfpga_serdes.vlt) | Verilator: no lint on the model |
 | [`2.formal/`](2.formal) | formal proofs of the 8b/10b codec (`run-formal.sh`) |
 
@@ -102,6 +104,8 @@ Every SerDes setting is a parameter, with its name and default. The model's own 
 | `BHV_CDR_LOCK_EDGES` | `32` | package | Line edges to CDR lock |
 | `BHV_RX_PIPE_STAGES` | `3` | package | RX output delay, in clocks |
 | `+serdes_rx_pol_lat=N` | `0` | plusarg (run time) | `RX_POLARITY_I` acts `N` RX words late, as a PHY that applies the inversion late: to test a MAC's polarity detection against it. `0`: at once (DS1001 gives no latency). `tb_rules` checks it (`make sim_rules`, `N` = 16) |
+| `+serdes_pll_loop=1` | `0` | plusarg (run time) | The ADPLL loop, set by `PLL_CI` and `PLL_CP` ([spread-spectrum REFCLK](#spread-spectrum-refclk)). `0`: the PLL follows its reference at once |
+| `BHV_PLL_KI_PPM`, `BHV_PLL_KP_PPM` | `1.5`, `4.0` | package | The loop's gains per LSB of `PLL_CI` and `PLL_CP`, in ppm of DCO frequency: fitted and guessed, not from DS1001 |
 | `+serdes_comma_sync_skew=N` | `1` | plusarg (run time) | `RX_MCOMMA_ALIGN_I` and `RX_PCOMMA_ALIGN_I` reach the aligner each through its own synchronizer (a port flop of `RX_CLK_I`, 2 flops of the recovered clock: 3 to 4 words). `1`: after a change, each synchronizer takes it a word late at random, on its own, so a design that drives both pins from one flop sees one enable on and the other off for a word. `0`: never late. `RX_BYTE_IS_ALIGNED_O` crosses back through 2 synchronizer flops of `RX_CLK_I` before its port flop |
 | `BHV_VERBOSE` | `0` | package | Debug prints |
 | `SERDES_ENABLE_DEFAULT`, `SERDES_AUTO_INIT_DEFAULT` | `0`, `0` | package | Defaults of `SERDES_ENABLE` and `SERDES_AUTO_INIT`, the two parameters the vendor model lacks: `CC_SERDES`'s reset value of `0x5C`, so a design can start the BFM as it starts the chip. `0` as the vendor model: the SerDes starts off |
@@ -166,12 +170,12 @@ The model takes all 115 `ccfpga_serdes` parameters, with their names and default
 | CDR loop (6) | `RX_CDR_CKP` (the model's own: `BHV_CDR_KP`), `RX_CDR_CKI`, `RX_CDR_LOCK_CFG` (the model's own: `BHV_CDR_LOCK_EDGES`), `RX_CDR_SET_ACC_CONFIG`, `RX_CDR_FREQ_ACC`, `RX_CDR_PHASE_ACC` |
 | Eye monitor, debug (5) | `RX_EYE_MEAS_CFG`, `RX_MON_PH_OFFSET`, `RX_DBG_SRAM_DELAY`, `RX_DBG_SEL`, `RX_DBG_MODE` |
 | TX driver (16) | `TX_SEL_PRE`, `TX_SEL_POST`, `TX_TAIL_CASCODE`, `TX_BRANCH_EN_PRE`, `TX_BRANCH_EN_MAIN`, `TX_BRANCH_EN_POST`, `TX_DC_ENABLE`, `TX_AMP`, `TX_DC_OFFSET`, `TX_CM_RAISE`, `TX_CM_THRESHOLD_0`, `TX_CM_THRESHOLD_1`, `TX_CALIB_OVR`, `TX_CALIB_VAL`, `TX_CM_REG_EN`, `TX_CM_REG_KI` |
-| PLL loop, calibration (22) | `PLL_CI`, `PLL_CP`, `PLL_AO`, `PLL_SCAP`, `PLL_SCAP_AUTO_CAL`, `PLL_FILTER_SHIFT`, `PLL_SAR_LIMIT`, `PLL_FT`, `PLL_OPEN_LOOP`, `PLL_BISC_MODE`, `PLL_BISC_TIMER_MAX`, `PLL_BISC_CP_MIN`, `PLL_BISC_CP_MAX`, `PLL_BISC_CP_START`, `PLL_BISC_OPT_DET_IND`, `PLL_BISC_PFD_SEL`, `PLL_BISC_DLY_DIR`, `PLL_BISC_CAL_SIGN`, `PLL_BISC_CAL_AUTO`, `PLL_BISC_DLY_PFD_MON_REF`, `PLL_BISC_DLY_PFD_MON_DIV`, `PLL_BISC_COR_DLY` |
+| PLL loop, calibration (22) | `PLL_CI`, `PLL_CP` (only with `+serdes_pll_loop=1`: [the ADPLL loop](#spread-spectrum-refclk)), `PLL_AO`, `PLL_SCAP`, `PLL_SCAP_AUTO_CAL`, `PLL_FILTER_SHIFT`, `PLL_SAR_LIMIT`, `PLL_FT`, `PLL_OPEN_LOOP`, `PLL_BISC_MODE`, `PLL_BISC_TIMER_MAX`, `PLL_BISC_CP_MIN`, `PLL_BISC_CP_MAX`, `PLL_BISC_CP_START`, `PLL_BISC_OPT_DET_IND`, `PLL_BISC_PFD_SEL`, `PLL_BISC_DLY_DIR`, `PLL_BISC_CAL_SIGN`, `PLL_BISC_CAL_AUTO`, `PLL_BISC_DLY_PFD_MON_REF`, `PLL_BISC_DLY_PFD_MON_DIV`, `PLL_BISC_COR_DLY` |
 
 ## Features
 
 - **Register and config file:** the address map (`0x00` to `0x42` RX/TX, `0x50` to `0x5B` PLL, `0x5C` SerDes config), masked writes, the `regfile_rdy_o` handshake. A register the model has not reads 0, and an access gives a `$warning` (once per address): code that polls a status bit for 1 waits forever. The only status register is `PLL_CFG5`: bit 0 reads the PLL lock.
-- **PLL:** the line rate from `PLL_FCNTRL`, `PLL_MAIN_DIVSEL` and `PLL_OUT_DIVSEL`, from the measured reference; the core clock for the datapath width. On an absolute time grid, so rates off the time grid don't drift (tested: 3 Gb/s for 5 ms).
+- **PLL:** the line rate from `PLL_FCNTRL`, `PLL_MAIN_DIVSEL` and `PLL_OUT_DIVSEL`, from the measured reference; the core clock for the datapath width. On an absolute time grid, so rates off the time grid don't drift (tested: 3 Gb/s for 5 ms). Optional ADPLL loop for a spread-spectrum REFCLK ([below](#spread-spectrum-refclk)).
 - **TX:** 8b/10b with running disparity, `tx_char_dispmode` / `dispval` forcing, per-byte bypass, the TX buffer (32 words; `TX_BUFFER_ADDR_WIDTH` must stay 5) with its errors, serializer, electrical idle, polarity, PRBS7/15/23/31 with error injection (each rising edge of `TX_PRBS_FORCE_ERR_I` makes one bit wrong, which the checker counts as 3), and DS1001's square waves on TX codes 110 and 111. PRBS23 and 31 are the vendor model's; DS1001 lists PRBS7 and 15.
 - **RX:** the receiver by [`CDR_MODEL`](#three-levels-of-line-and-receiver-cdr_model), deserializer, comma detection, byte and word alignment by `ALIGN_MCOMMA_VALUE`, `ALIGN_PCOMMA_VALUE`, `ALIGN_COMMA_ENABLE` and `ALIGN_COMMA_WORD` (= `RX_ALIGN_COMMA_WORD` of `CC_SERDES`), bit slide, polarity, 8b/10b decode with `not_in_table` and `disp_err`, the RX buffer with clock correction (below), PRBS checker. While comma alignment is on, a comma off the word boundary realigns (DS1001 Table 2.50).
 - **Reset sequencers,** TX and RX, with the PMA/PCS/CDR/EQA/BUF reset timers.
@@ -194,7 +198,7 @@ An X or Z another model drives reads as 0 on the RX pads.
 
 ### Not modelled
 
-None of it is visible at the fabric interface: analog and PMA internals (driver taps and emphasis, termination calibration, AFE gain and peaking, equaliser adaptation, eye monitor), ADPLL internals (DCO tuning, calibration: the PLL locks after `BHV_PLL_LOCK_TIME_NS`), scan and debug capture. Signal integrity, jitter tolerance and equalisation belong to board measurement, not to a digital model.
+None of it is visible at the fabric interface: analog and PMA internals (driver taps and emphasis, termination calibration, AFE gain and peaking, equaliser adaptation, eye monitor), ADPLL internals (DCO tuning, calibration: the PLL locks after `BHV_PLL_LOCK_TIME_NS`; its loop only as a sketch, with `+serdes_pll_loop=1`), scan and debug capture. Signal integrity, jitter tolerance and equalisation belong to board measurement, not to a digital model.
 
 ### Where DS1001 is silent
 
@@ -306,7 +310,8 @@ nextpnr gives a parameter Yosys did not write its own default: a direct `CC_SERD
 | Formal | the 8b/10b codec: disparity, running disparity, comma format, injectivity, run length; exhaustive decode | [`2.formal/`](2.formal/README.md) | 6 of 6 |
 | `sim_modes` | the three `CDR_MODEL`s against each other at 16, 32 and 64 bits, comma in every lane: data bit-exact, latency within 4 UI; PRBS with forced errors; 5 ms at 3 Gb/s; the random word phase; the decode table (all 1024 symbols), comma defaults, register readback, buffer errors. Then `tb_rules` | `make sim_modes` | 38 runs, 9 mode comparisons, 6 `tb_rules` runs: all pass |
 | `sim_ppm` | two models across a frequency offset, `ACCURATE`: data on the recovered clock, the RX buffer on a local one (below) | same, `make sim_ppm` | 6 runs, all pass |
-| `sim_icarus` | `tb_modes`, `tb_rules` and `tb_ppm` in Icarus, each `CDR_MODEL`: keeps the model Icarus-clean | same, `make sim_icarus` | 15 + 6 + 2 runs, all pass |
+| `sim_ssc` | a spread-spectrum REFCLK, common clock, the ADPLL loop: `PLL_CI` 4 tracks it, 1 does not ([below](#spread-spectrum-refclk)) | same, `make sim_ssc` | 3 runs, 2 receivers each, all pass |
+| `sim_icarus` | `tb_modes`, `tb_rules`, `tb_ppm` and `tb_ssc` in Icarus, each `CDR_MODEL`: keeps the model Icarus-clean | same, `make sim_icarus` | 15 + 6 + 2 + 1 runs, all pass |
 | PIPE test | openCologne-PCIE's PHY test, PIPE 64 | openCologne-PCIE, `run-phy.sh pipe64` | pass, 101 checks |
 
 **At 16 and 32 bits, the built-in 8b/10b encoder is not self-sufficient.** On its own it puts wrong disparity on the line; the fabric has to encode, or fix the disparity.
@@ -335,6 +340,24 @@ IC Link and PCIe PIPE 64 use 64 bits only, so neither is affected.
 | -90 ppm | own PLL | `RX_BUF_ERR_O` 377 us after lock |
 
 The buffer starts about one word above its underflow limit, so a faster local clock fails first (the start fill is the model's, to check on silicon). A PCIe endpoint with separate reference clocks must take its RX data on the recovered clock and do the SKP clock compensation in the fabric (above).
+
+### Spread-spectrum REFCLK
+
+PCIe reference clocks often spread their spectrum (SSC): down to -5000 ppm, at 30 to 33 kHz (PCIe 2.1 base spec 4.3.7.1). In a common-clock system both link ends see it, so each PLL must track it. On a board, the SerDes PLL with `PLL_CI` 1 did not: 1,025 link errors in 31 minutes, with replays and retrains. `PLL_CI` 4 ran clean ([openCologne-PCIE #82](https://github.com/chili-chips/openCologne-PCIE/issues/82)).
+
+- **`1.model/ssc_refclk.sv`:** a reference clock for test benches. `SSC_PPM` (0: off), `SSC_KHZ`, `SSC_PROFILE` (triangle or sine), `OFFSET_PPM`; at run time `+ssc_ppm=`, `+ssc_khz=`, `+ssc_profile=`. Not in `bfm.filelist`: a bench adds it.
+- **`+serdes_pll_loop=1`:** the ADPLL loop. Off (the default), the PLL follows its reference at once: SSC moves both ends together, and nothing fails. On: a bang-bang phase-frequency detector at each `CLK_REF_I` rise, then a PI filter. The integral steps `PLL_CI` x `BHV_PLL_KI_PPM` a reference clock, so it follows a frequency ramp up to that. A 5000 ppm triangle at 31.5 kHz ramps 3.15 ppm a clock at 100 MHz.
+- **Assumptions:** DS1001 names the coefficients, not their scale. `BHV_PLL_KI_PPM` = 1.5 is fitted to #82: any value from 0.8 to 3.1 makes CI 1 fail and CI 4 track; 1.5 leaves a factor 2 each way. So the model says nothing about CI 2 and 3. `BHV_PLL_KP_PPM` = 4 is a guess. Lock loss, `PLL_FILTER_SHIFT` and BISC are not modelled.
+
+**`make sim_ssc`** ([`3.sim-regression/tb_ssc.sv`](3.sim-regression/tb_ssc.sv)): one `ssc_refclk` for all, `ACCURATE`. A sends at 2.5 Gb/s; two receivers, `PLL_CI` 1 and 4 (`PLL_CP` 80), take it on their own PLL clocks, as openCologne-PCIE does. A run fails on a wrong byte, a buffer error, a realignment, or a PLL cycle slip (the phase error past a whole reference period). Results (Verilator, 200 us):
+
+| REFCLK | PLL | `PLL_CI` 1 | `PLL_CI` 4 |
+|---|---|---|---|
+| plain | loop | pass, phase within 0.01 ns | pass, within 0.01 ns |
+| SSC 5000 ppm, 31.5 kHz | ideal | pass | pass |
+| SSC 5000 ppm, 31.5 kHz | loop | 13 cycle slips, phase -21 to +30 ns (up to 75 UI): fails, as on the board | pass, within 0.01 ns |
+
+**What it shows:** with too little integral gain the PLL falls behind the SSC ramp, and its phase swings by several reference periods against REFCLK, and so against the link partner. Both ends' elastic buffers must take that swing. The BFM's RX buffer has 1 word of slack below its start fill and 56 above, so here the data still arrives; on the board it did not. With CI 4 the PLL stays within 0.01 ns. To use it: drive both link ends from one `ssc_refclk`, run with `+ssc_ppm=5000 +serdes_pll_loop=1`.
 
 ### Speed
 
