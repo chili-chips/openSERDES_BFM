@@ -57,7 +57,8 @@
 //   or the BFM doesn't model, stops the simulation (param_check), and so
 //   does a bad PLL_CFG1 or RX_BUF_CFG written at run time, when it applies.
 //   PLL_CI and PLL_CP set the ADPLL loop, which is off unless
-//   +serdes_pll_loop=1 (a spread-spectrum REFCLK: ssc_refclk.sv).
+//   +serdes_pll_loop=1 (a spread-spectrum REFCLK: ssc_refclk.sv);
+//   +serdes_pll_ci=N overrides PLL_CI there, without a rebuild.
 //   ALIGN_COMMA_WORD is RX_ALIGN_COMMA_WORD of CC_SERDES; the other names
 //   are the same.
 //
@@ -793,20 +794,24 @@ module ccfpga_serdes
   //   pll_phase_err  ns the DCO edge is after the reference edge
   //   pll_slips      cycle slips since the lock: the phase error passed
   //                  another whole reference period (the PFD's range)
+  //   pll_ci         the loop's PLL_CI: the parameter, or +serdes_pll_ci=N
+  //                  (every instance), to try another without a rebuild
   //-------------------------------------------------------------------------
   int  pll_loop = 0;
   real pll_phase_err;
   int  pll_slips;
+  int  pll_ci = int'(PLL_CI);
 
   initial begin : pll_loop_filter
     real p0, fb_t, x, integ, y, t0, ki, kp;
     int  n, cyc, d;
     pll_loop_run = FALSE;
     void'($value$plusargs("serdes_pll_loop=%d", pll_loop));
-    ki = int'(PLL_CI) * BHV_PLL_KI_PPM * 1.0e-6;
+    void'($value$plusargs("serdes_pll_ci=%d", pll_ci));
+    ki = pll_ci * BHV_PLL_KI_PPM * 1.0e-6;
     kp = int'(PLL_CP) * BHV_PLL_KP_PPM * 1.0e-6;
     if (pll_loop != 0) begin
-      $display("%m: ADPLL loop on (+serdes_pll_loop): PLL_CI %0d, PLL_CP %0d, %.1f and %.0f ppm", PLL_CI, PLL_CP,
+      $display("%m: ADPLL loop on (+serdes_pll_loop): PLL_CI %0d, PLL_CP %0d, %.1f and %.0f ppm", pll_ci, PLL_CP,
                ki * 1.0e6, kp * 1.0e6);
       forever begin
         pll_loop_run = FALSE;
@@ -835,7 +840,7 @@ module ccfpga_serdes
                 pll_slips++;
                 if (pll_slips == 1) begin
                   $warning("%m: PLL cycle slip: the DCO does not follow CLK_REF_I (PLL_CI %0d); pll_slips counts",
-                           PLL_CI);
+                           pll_ci);
                 end
               end
               cyc           = n;

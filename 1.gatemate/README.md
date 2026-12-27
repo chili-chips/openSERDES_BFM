@@ -105,6 +105,7 @@ Every SerDes setting is a parameter, with its name and default. The model's own 
 | `BHV_RX_PIPE_STAGES` | `3` | package | RX output delay, in clocks |
 | `+serdes_rx_pol_lat=N` | `0` | plusarg (run time) | `RX_POLARITY_I` acts `N` RX words late, as a PHY that applies the inversion late: to test a MAC's polarity detection against it. `0`: at once (DS1001 gives no latency). `tb_rules` checks it (`make sim_rules`, `N` = 16) |
 | `+serdes_pll_loop=1` | `0` | plusarg (run time) | The ADPLL loop, set by `PLL_CI` and `PLL_CP` ([spread-spectrum REFCLK](#spread-spectrum-refclk)). `0`: the PLL follows its reference at once |
+| `+serdes_pll_ci=N` | `PLL_CI` | plusarg (run time) | The loop's `PLL_CI`, in place of the parameter, every instance: another value without a rebuild |
 | `BHV_PLL_KI_PPM`, `BHV_PLL_KP_PPM` | `1.5`, `4.0` | package | The loop's gains per LSB of `PLL_CI` and `PLL_CP`, in ppm of DCO frequency: fitted and guessed, not from DS1001 |
 | `+serdes_comma_sync_skew=N` | `1` | plusarg (run time) | `RX_MCOMMA_ALIGN_I` and `RX_PCOMMA_ALIGN_I` reach the aligner each through its own synchronizer (a port flop of `RX_CLK_I`, 2 flops of the recovered clock: 3 to 4 words). `1`: after a change, each synchronizer takes it a word late at random, on its own, so a design that drives both pins from one flop sees one enable on and the other off for a word. `0`: never late. `RX_BYTE_IS_ALIGNED_O` crosses back through 2 synchronizer flops of `RX_CLK_I` before its port flop |
 | `BHV_VERBOSE` | `0` | package | Debug prints |
