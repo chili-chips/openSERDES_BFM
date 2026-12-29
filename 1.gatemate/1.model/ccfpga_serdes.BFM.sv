@@ -1403,9 +1403,10 @@ module ccfpga_serdes
     bit [79:0]               w;
     real                     t0, step;
     longint                  k;
-    frame = {CDR_NONE_ID_BITS'(cdr_none.my_id), HI};
     tx_line(LO, LO);   // electrical idle until the ID goes out
     #1.0ns;
+    // read the ID only now: at time 0 its initial block may not have run yet
+    frame = {CDR_NONE_ID_BITS'(cdr_none.my_id), HI};
     for (int i = 0; i <= CDR_NONE_ID_BITS; i++) begin
       tx_line(TX_SERIO_P_B, frame[i]);
       #0.5ns;
