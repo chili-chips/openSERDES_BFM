@@ -1,0 +1,47 @@
+# SPDX-FileCopyrightText: 2026 Chili.CHIPS
+#
+# SPDX-License-Identifier: BSD-3-Clause
+#
+# Lint gate: Verible on the GateMate model and its benches (make lint in
+# 1.gatemate/3.sim-regression, lint.verible), Verible as qa-kit/ci/pins.env
+# pins it. reuse and the rest of the repo hygiene: hygiene.yml.
+
+name: lint
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['**.md']   # no check here reads them
+  pull_request:
+    paths-ignore: ['**.md']
+  workflow_dispatch:
+
+concurrency:
+  group: lint-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  VERIBLE_VERSION: v0.0-4302-gc6b29d62
+  VERIBLE_SHA256: f097fcad8e8ada021a9e14ef43be749a5b66095b9a2ab449f775f2337d8462b5
+
+jobs:
+  lint:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Verible ${{ env.VERIBLE_VERSION }}
+        run: |
+          f=verible-${VERIBLE_VERSION}-linux-static-x86_64.tar.gz
+          curl -sSfL --retry 3 -o "$RUNNER_TEMP/$f" \
+            "https://github.com/chipsalliance/verible/releases/download/${VERIBLE_VERSION}/$f"
+          echo "$VERIBLE_SHA256  $RUNNER_TEMP/$f" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/$f" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/verible-${VERIBLE_VERSION}/bin" >> "$GITHUB_PATH"
+
+      - name: make lint (Verible)
+        run: make -C 1.gatemate/3.sim-regression lint

@@ -67,6 +67,8 @@ make lint         # Verible on the BFM and the test benches (lint.verible)
 make clean        # removes work/
 ```
 
+CI runs `make lint` (`lint.yml`) and [qa-kit](qa-kit)'s hygiene: reuse, line endings, local paths, AI credits (`hygiene.yml`; locally `bash qa-kit/hygiene/run-hygiene.sh` from the top).
+
 The Makefile has one target per simulator; there is no `SIM=` switch. Builds and logs go to `work/` (git-ignored).
 
 - **Sanity** (`make sanity`, after every change): the proofs and a few runs on each simulator, about 2 minutes.
