@@ -87,7 +87,7 @@ The model is not lint-clean by our RTL rules, on purpose (see [Implementation](#
 
 **Bring-up** is the silicon's, two ways:
 - **Parameters:** `SERDES_ENABLE = 1`, `PLL_EN_ADPLL_CTRL = 1`, `PLL_CONFIG_SEL = 1` and the PLL rate: the SerDes and PLL start from reset. openCologne-PCIE's `phy_top.sv` does this.
-- **Register writes:** enable the SerDes (`0x5C = 0x0001`, regfile or config file), set the PLL in the regfile, then release the TX and RX resets. openCologne's [`iclink_serdes_gm.sv`](https://github.com/chili-chips/openCologne/blob/main/7.SerDes/3.iclink-sv/1.hw/iclink_serdes_gm.sv) does this (`iclink_phy_pkg::cfg_seq()`); so do `2.rtl/4.dll/sim/phy_model.sv` and the `writeCfg` / `writeRegfile` tasks of `2.rtl/1.phy/3.sim/tb_phy.sv` in openCologne-PCIE.
+- **Register writes:** enable the SerDes (`0x5C = 0x0001`, regfile or config file), set the PLL in the regfile, then release the TX and RX resets. openCologne's [`iclink_serdes_gm.sv`](https://github.com/chili-chips/openCologne/blob/main/7.SerDes/3.iclink-sv/1.hw/iclink_serdes_gm.sv) does this (`iclink_phy_pkg::cfg_seq()`); so does the PRBS loopback test's `2.rtl/1.phy/1.serdes-test.STANDALONE/PRBS-Loopback-Test-for-GateMate-EVK/serdes_top.sv` in openCologne-PCIE.
 
 ## Settings
 
